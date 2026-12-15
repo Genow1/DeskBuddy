@@ -8,14 +8,16 @@ Runs a small server on your PC that the Desk Buddy app on your phone talks to:
   - per-app volume mixer (like Windows' Volume Mixer)
   - your custom shortcut buttons
 
-Start it by double-clicking start_helper.bat, or:
-    python -m pip install -r requirements.txt
-    python desk_buddy_helper.py
+Run DeskBuddyHelper.exe (no Python needed): it runs in the background, starts with Windows,
+and can be closed from Task Manager. Or with Python: double-click start_helper.bat.
+
+Options: --no-autostart (don't start with Windows), --remove-autostart, --selftest
 
 Edit desk_buddy_buttons.json (created on first run) to change the buttons,
 then tap "Reload" on the app's PC page.
 """
 
+import argparse
 import asyncio
 import ctypes
 import datetime
@@ -50,9 +52,18 @@ except ImportError:
 PORT = 8765
 # Windows sometimes reserves port ranges (Hyper-V, WSL, Docker); these are tried in order.
 FALLBACK_PORTS = [8765, 5123, 9321, 18765, 28765, 47123]
-CONFIG = Path(__file__).resolve().parent / "desk_buddy_buttons.json"
 SYSTEM = platform.system()  # "Windows", "Darwin" (Mac) or "Linux"
 IS_WIN = SYSTEM == "Windows"
+FROZEN = getattr(sys, "frozen", False)  # running as DeskBuddyHelper.exe
+if FROZEN and IS_WIN:
+    APP_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "DeskBuddy"
+else:
+    APP_DIR = Path(__file__).resolve().parent
+APP_DIR.mkdir(parents=True, exist_ok=True)
+CONFIG = APP_DIR / "desk_buddy_buttons.json"
+LOG_FILE = APP_DIR / "desk_buddy_helper.log"
+INFO_FILE = APP_DIR / "Desk Buddy connection.txt"
+APP_NAME = "Desk Buddy helper"
 kb = Controller()
 STARTED = time.time()
 
@@ -750,18 +761,142 @@ def all_ips():
     return sorted(ips, key=lambda ip: (not ip.startswith("192.168."), ip.startswith("172."), ip))
 
 
+# --------------------------------------------------------------------------- background app (Windows)
+
+_MUTEX = None
+
+
+def redirect_output():
+    """A windowless .exe has no console: send output to a log file instead."""
+    if sys.stdout is not None and not FROZEN:
+        return
+    try:
+        if LOG_FILE.exists() and LOG_FILE.stat().st_size > 1_000_000:
+            LOG_FILE.unlink()
+    except OSError:
+        pass
+    f = open(LOG_FILE, "a", encoding="utf-8", buffering=1)
+    sys.stdout = sys.stderr = f
+
+
+def already_running():
+    """True if another copy of the helper is running (Windows)."""
+    global _MUTEX
+    if not IS_WIN:
+        return False
+    k32 = ctypes.windll.kernel32
+    k32.CreateMutexW.restype = ctypes.c_void_p
+    k32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
+    _MUTEX = k32.CreateMutexW(None, False, "Local\\DeskBuddyHelper")
+    return k32.GetLastError() == 183  # ERROR_ALREADY_EXISTS
+
+
+def message_box(text, wait=True):
+    if not IS_WIN:
+        print(text)
+        return
+
+    def show():
+        ctypes.windll.user32.MessageBoxW(None, text, APP_NAME, 0x40 | 0x10000)  # info icon, foreground
+
+    if wait:
+        show()
+    else:
+        threading.Thread(target=show, daemon=True).start()
+
+
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+
+
+def set_autostart(enable):
+    """Start DeskBuddyHelper.exe when you sign in to Windows (current user only)."""
+    if not (IS_WIN and FROZEN):
+        return
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+        if enable:
+            winreg.SetValueEx(k, "DeskBuddyHelper", 0, winreg.REG_SZ, f'"{sys.executable}"')
+        else:
+            try:
+                winreg.DeleteValue(k, "DeskBuddyHelper")
+            except FileNotFoundError:
+                pass
+
+
+def connection_text(cfg, ips, port):
+    lines = [
+        "Desk Buddy helper is running in the background.",
+        "",
+        "In the Desk Buddy app, tap the gear and enter:",
+        f"    PC address:   {ips[0]}:{port}",
+        f"    Pairing code: {cfg['pair_code']}",
+    ]
+    if len(ips) > 1:
+        lines += ["", "If that address doesn't connect, try: " + ", ".join(f"{ip}:{port}" for ip in ips[1:])]
+    lines += [
+        "",
+        f"Test from the phone's browser: http://{ips[0]}:{port}/buttons",
+        "(\"wrong pairing code\" there means the connection works)",
+        "",
+        f"Buttons file: {CONFIG}",
+        f"Log file: {LOG_FILE}",
+    ]
+    if FROZEN and IS_WIN:
+        lines += ["", "It starts with Windows. To stop it, end DeskBuddyHelper.exe in Task Manager.",
+                  "Open DeskBuddyHelper.exe again any time to see this info."]
+    return "\n".join(lines)
+
+
+def selftest(port, cfg):
+    """Used by the GitHub build: start everything, read /state once, exit."""
+    import urllib.request
+    time.sleep(5)
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/state", headers={"X-Pair-Code": cfg["pair_code"]})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            body = r.read().decode()
+        print("SELFTEST OK", body[:2000], flush=True)
+        (APP_DIR / "selftest.json").write_text(body, encoding="utf-8")
+        os._exit(0)
+    except Exception as e:
+        print("SELFTEST FAILED", e, flush=True)
+        os._exit(1)
+
+
 def main():
+    ap = argparse.ArgumentParser(description=APP_NAME)
+    ap.add_argument("--no-autostart", action="store_true", help="don't start with Windows")
+    ap.add_argument("--remove-autostart", action="store_true", help="stop starting with Windows, then exit")
+    ap.add_argument("--selftest", action="store_true", help=argparse.SUPPRESS)
+    args = ap.parse_args()
+
+    if args.remove_autostart:
+        set_autostart(False)
+        message_box("Desk Buddy helper will no longer start with Windows.")
+        return
+
+    redirect_output()
     cfg = load_config()
+
+    if not args.selftest and already_running():
+        if INFO_FILE.exists():
+            message_box(INFO_FILE.read_text(encoding="utf-8"))
+        else:
+            message_box("Desk Buddy helper is already running.")
+        return
+
     server = None
-    for port in FALLBACK_PORTS:
+    ports = FALLBACK_PORTS
+    if cfg.get("port") in FALLBACK_PORTS:  # reuse last port so the phone's saved address keeps working
+        ports = [cfg["port"]] + [p for p in FALLBACK_PORTS if p != cfg["port"]]
+    for port in ports:
         try:
             server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
             break
         except OSError:
             print(f"Port {port} is blocked or busy on this PC, trying another...")
     if server is None:
-        print("Couldn't open any port. Restart the PC and try again.")
-        input("Press Enter to close.")
+        message_box("Desk Buddy helper couldn't open a network port. Restart the PC and try again.")
         return
     port = server.server_address[1]
     STATS.start()
@@ -769,6 +904,24 @@ def main():
     MEDIA.start()
 
     ips = all_ips() or ["127.0.0.1"]
+    if args.selftest:
+        threading.Thread(target=selftest, args=(port, cfg), daemon=True).start()
+    else:
+        if not args.no_autostart:
+            try:
+                set_autostart(True)
+            except Exception as e:
+                log(f"Couldn't set start with Windows: {e}")
+        text = connection_text(cfg, ips, port)
+        changed = cfg.get("port") != port or cfg.get("ip") != ips[0]
+        INFO_FILE.write_text(text, encoding="utf-8")
+        if changed:
+            cfg["port"], cfg["ip"] = port, ips[0]
+            with open(CONFIG, "w", encoding="utf-8") as f:
+                json.dump(cfg, f, indent=2)
+            if FROZEN:  # first run, or the address changed: show it
+                message_box(text, wait=False)
+
     print("Desk Buddy helper is running.\n")
     print("In the app, tap the gear and enter:")
     print(f"    PC address:   {ips[0]}:{port}")
@@ -783,6 +936,7 @@ def main():
     if SYSTEM == "Darwin":
         print("On Mac, allow your Terminal in System Settings > Privacy & Security > Accessibility.")
     print("\nLeave this window open. Press Ctrl+C to stop.\n", flush=True)
+    log(f"Listening on port {port}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

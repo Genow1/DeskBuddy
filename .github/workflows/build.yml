@@ -43,6 +43,49 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
+  helper-exe:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build DeskBuddyHelper.exe
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pyinstaller -r pc-helper/requirements.txt
+          pyinstaller --onefile --noconsole --name DeskBuddyHelper `
+            --icon pc-helper/icon.ico `
+            --collect-all winrt `
+            --collect-submodules pycaw `
+            --collect-submodules comtypes `
+            --hidden-import pynput.keyboard._win32 `
+            --hidden-import pynput.mouse._win32 `
+            --hidden-import pynvml `
+            pc-helper/desk_buddy_helper.py
+
+      - name: Self-test the .exe
+        shell: pwsh
+        run: |
+          $p = Start-Process dist\DeskBuddyHelper.exe -ArgumentList "--selftest" -PassThru -Wait
+          $dir = Join-Path $env:LOCALAPPDATA "DeskBuddy"
+          if (Test-Path "$dir\desk_buddy_helper.log") { Get-Content "$dir\desk_buddy_helper.log" }
+          if ($p.ExitCode -ne 0) { throw "Self-test failed (exit $($p.ExitCode))" }
+          $j = Get-Content "$dir\selftest.json" | ConvertFrom-Json
+          $j.features | Format-List
+          if (-not $j.features.stats -or -not $j.features.mixer -or -not $j.features.media) { throw "A feature is missing from the .exe" }
+
+      - name: Attach the .exe to the latest release
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        run: gh release upload latest dist\DeskBuddyHelper.exe --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   screenshots:
     needs: build
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[shots]')
