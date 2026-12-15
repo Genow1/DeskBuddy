@@ -3,3 +3,7 @@ build/
 local.properties
 .idea/
 *.iml
+
+# signing key comes from GitHub secrets, never commit it
+*.keystore
+*.jks

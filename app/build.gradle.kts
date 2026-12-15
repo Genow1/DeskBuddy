@@ -11,13 +11,32 @@ android {
         applicationId = "com.deskbuddy.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+        versionName = "1.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+    }
+
+    // One fixed key (from the GitHub secrets), so every new build installs over the old app.
+    val keystore = file("deskbuddy.keystore")
+    val keyPassword = System.getenv("DESKBUDDY_KEY_PASSWORD")
+    val hasKey = keystore.exists() && !keyPassword.isNullOrEmpty()
+    if (hasKey) {
+        signingConfigs {
+            create("deskbuddy") {
+                storeFile = keystore
+                storePassword = keyPassword
+                keyAlias = "deskbuddy"
+                this.keyPassword = keyPassword
+            }
+        }
     }
 
     buildTypes {
+        debug {
+            if (hasKey) signingConfig = signingConfigs.getByName("deskbuddy")
+        }
         release {
             isMinifyEnabled = false
+            if (hasKey) signingConfig = signingConfigs.getByName("deskbuddy")
         }
     }
 
