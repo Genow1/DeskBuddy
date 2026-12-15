@@ -42,6 +42,14 @@ object Pomodoro {
         }
     }
 
+    /** Sample state for screenshots: a focus session already part-way through. */
+    fun demo(elapsedMs: Long) {
+        phase = Phase.FOCUS
+        running = true
+        sessionsDone = 3
+        endAt = System.currentTimeMillis() + focusMs - elapsedMs
+    }
+
     fun reset() {
         phase = Phase.IDLE
         running = false

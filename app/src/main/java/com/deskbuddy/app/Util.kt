@@ -3,14 +3,54 @@ package com.deskbuddy.app
 import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Color
+import android.graphics.Typeface
 
-val ACCENT: Int = Color.parseColor("#39E6FF")
-val GREEN: Int = Color.parseColor("#5CF2A0")
-val PINK: Int = Color.parseColor("#FF5C8A")
-val MUTED: Int = Color.parseColor("#9AA8B0")
-val CARD: Int = Color.parseColor("#162026")
+// Cockpit palette
+val BG: Int = Color.parseColor("#040507")
+val TEXT: Int = Color.parseColor("#EEF2F8")
+val DIM: Int = Color.parseColor("#7A8597")
+val FAINT: Int = Color.parseColor("#3A4354")
+val EDGE: Int = Color.parseColor("#1A2130")
+val LAPIZ: Int = Color.parseColor("#2B63D9")
+val BLUE: Int = Color.parseColor("#5B93FF")
+val GLOW: Int = Color.argb(140, 56, 116, 255)
+val RED: Int = Color.parseColor("#E5303A")
+val TICK: Int = Color.parseColor("#9AA6BA")
+val HUB: Int = Color.parseColor("#0D121B")
+val HUB_EDGE: Int = Color.parseColor("#2A3447")
+
+// Kept for older code paths
+val ACCENT: Int = BLUE
+val GREEN: Int = BLUE
+val PINK: Int = BLUE
+val MUTED: Int = DIM
+val CARD: Int = EDGE
 
 fun Context.dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+fun Context.dpf(v: Float): Float = v * resources.displayMetrics.density
+
+/** Rajdhani for numbers, Barlow Semi Condensed for text (both SIL OFL, bundled in res/font). */
+object Fonts {
+    lateinit var num: Typeface      // Rajdhani 500
+    lateinit var numSemi: Typeface  // Rajdhani 600
+    lateinit var numBold: Typeface  // Rajdhani 700
+    lateinit var text: Typeface     // Barlow 400
+    lateinit var textMed: Typeface  // Barlow 500
+    lateinit var textSemi: Typeface // Barlow 600
+    lateinit var textBold: Typeface // Barlow 700
+
+    fun init(ctx: Context) {
+        if (::num.isInitialized) return
+        val r = ctx.resources
+        num = r.getFont(R.font.rajdhani_medium)
+        numSemi = r.getFont(R.font.rajdhani_semibold)
+        numBold = r.getFont(R.font.rajdhani_bold)
+        text = r.getFont(R.font.barlow_regular)
+        textMed = r.getFont(R.font.barlow_medium)
+        textSemi = r.getFont(R.font.barlow_semibold)
+        textBold = r.getFont(R.font.barlow_bold)
+    }
+}
 
 /** All saved settings, stored on the phone. */
 class Prefs(ctx: Context) {

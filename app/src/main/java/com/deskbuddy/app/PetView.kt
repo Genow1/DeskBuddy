@@ -49,30 +49,45 @@ class PetView(ctx: Context) : View(ctx) {
     private val hearts = mutableListOf<Heart>()
     private val taps = ArrayDeque<Long>()
 
-    private val eyePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ACCENT }
-    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
+    private val d = ctx.resources.displayMetrics.density
+    private val eyePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = BLUE
+        setShadowLayer(14f * d, 0f, 0f, GLOW)
+    }
+    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.BLACK
+        xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.CLEAR)
+    }
     private val shinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; alpha = 170 }
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = ACCENT
+        color = BLUE
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
+        setShadowLayer(12f * d, 0f, 0f, GLOW)
     }
-    private val blush = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = PINK; alpha = 90 }
     private val heartPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = PINK
+        color = BLUE
         textAlign = Paint.Align.CENTER
+        setShadowLayer(8f * d, 0f, 0f, GLOW)
     }
     private val zPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = ACCENT
+        color = BLUE
         textAlign = Paint.Align.CENTER
-        isFakeBoldText = true
+        typeface = Fonts.numBold
     }
     private val captionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = MUTED
+        color = DIM
         textAlign = Paint.Align.CENTER
+        typeface = Fonts.numSemi
+        letterSpacing = 0.08f
     }
     private val rect = RectF()
     private val path = Path()
+
+    init {
+        // own layer, so the "determined" eyelids can cut into the eyes without punching through the background
+        setLayerType(LAYER_TYPE_HARDWARE, null)
+    }
 
     private fun now() = System.currentTimeMillis()
     private fun rnd(a: Float, b: Float) = a + Random.nextFloat() * (b - a)
@@ -127,7 +142,6 @@ class PetView(ctx: Context) : View(ctx) {
         val t = now()
         val w = width.toFloat()
         val h = height.toFloat()
-        c.drawColor(Color.BLACK)
         if (w <= 0f || h <= 0f) return
         val mood = currentMood()
 
@@ -170,8 +184,6 @@ class PetView(ctx: Context) : View(ctx) {
             Mood.HAPPY -> {
                 happyEye(c, lx, cy, eyeW)
                 happyEye(c, rx, cy, eyeW)
-                c.drawOval(lx - eyeW * 0.55f, cy + eyeW * 0.45f, lx + eyeW * 0.15f, cy + eyeW * 0.75f, blush)
-                c.drawOval(rx - eyeW * 0.15f, cy + eyeW * 0.45f, rx + eyeW * 0.55f, cy + eyeW * 0.75f, blush)
             }
             Mood.RELAXED -> {
                 happyEye(c, lx, cy, eyeW)
@@ -195,8 +207,12 @@ class PetView(ctx: Context) : View(ctx) {
             }
             Mood.SURPRISED -> {
                 val s = eyeW * 1.1f
+                eyePaint.color = RED
+                eyePaint.setShadowLayer(14f * d, 0f, 0f, android.graphics.Color.argb(160, 229, 48, 58))
                 eye(c, lx, cy, s, s)
                 eye(c, rx, cy, s, s)
+                eyePaint.color = BLUE
+                eyePaint.setShadowLayer(14f * d, 0f, 0f, GLOW)
             }
             Mood.IDLE -> {
                 eye(c, lx, cy, eyeW, eyeH * open)
@@ -260,41 +276,5 @@ class PetView(ctx: Context) : View(ctx) {
         }
         path.close()
         c.drawPath(path, bgPaint)
-    }
-}
-
-/** Progress ring for the Pomodoro timer. */
-class RingView(ctx: Context) : View(ctx) {
-    var progress = 0f
-        set(v) {
-            field = v
-            invalidate()
-        }
-    var ringColor = ACCENT
-        set(v) {
-            field = v
-            fg.color = v
-            invalidate()
-        }
-
-    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        color = CARD
-    }
-    private val fg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        color = ACCENT
-    }
-    private val r = RectF()
-
-    override fun onDraw(c: Canvas) {
-        val s = min(width, height).toFloat()
-        val sw = s * 0.06f
-        track.strokeWidth = sw
-        fg.strokeWidth = sw
-        r.set((width - s) / 2f + sw, (height - s) / 2f + sw, (width + s) / 2f - sw, (height + s) / 2f - sw)
-        c.drawArc(r, 0f, 360f, false, track)
-        if (progress > 0f) c.drawArc(r, -90f, 360f * progress.coerceIn(0f, 1f), false, fg)
     }
 }

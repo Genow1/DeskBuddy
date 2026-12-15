@@ -19,6 +19,8 @@ class SettingsActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Fonts.init(this)
+        window.decorView.background = CarbonDrawable(resources.displayMetrics.density)
         val p = Prefs(this)
 
         col = LinearLayout(this).apply {
@@ -34,8 +36,8 @@ class SettingsActivity : Activity() {
         val focus = field("Focus minutes", p.focusMin.toString(), "25", InputType.TYPE_CLASS_NUMBER)
         val brk = field("Break minutes", p.breakMin.toString(), "5", InputType.TYPE_CLASS_NUMBER)
 
-        heading("PC control")
-        note("Run desk_buddy_helper.py on your computer. It prints the address and pairing code to type here.")
+        heading("PC link")
+        note("Run the Desk Buddy helper on your PC (start_helper.bat). It prints the address, including the number after the colon, and the pairing code to type here. Stats, now playing, the mixer and the PC buttons all use this link.")
         val pc = field("PC address", p.pcAddress, "e.g. 192.168.1.20:8765", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
         val code = field("Pairing code", p.pcCode, "6 digits", InputType.TYPE_CLASS_NUMBER)
 
@@ -43,9 +45,8 @@ class SettingsActivity : Activity() {
         val dim = switch("Dim the screen at night (11 pm to 7 am)", p.nightDim)
         note("Tip: in Android Settings > Battery > More battery settings, turn on Protect battery. It keeps an always-plugged-in phone's battery healthy.")
 
-        val save = Button(this).apply {
-            text = "Save"
-            setOnClickListener {
+        val save = cockpitButton("Save", hero = true) {
+            run {
                 p.city = city.text.toString().trim()
                 p.fahrenheit = fahrenheit.isChecked
                 p.focusMin = (focus.text.toString().toIntOrNull() ?: 25).coerceIn(1, 180)
@@ -63,9 +64,11 @@ class SettingsActivity : Activity() {
 
     private fun heading(t: String) {
         col.addView(TextView(this).apply {
-            text = t
-            textSize = 20f
-            setTextColor(ACCENT)
+            text = t.uppercase()
+            textSize = 13f
+            typeface = Fonts.textBold
+            letterSpacing = 0.16f
+            setTextColor(BLUE)
             setPadding(0, dp(22), 0, dp(4))
         })
     }

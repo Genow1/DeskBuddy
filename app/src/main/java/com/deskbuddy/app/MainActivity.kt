@@ -4,9 +4,11 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Outline
+import android.graphics.Rect
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.net.Uri
@@ -14,95 +16,162 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.TextUtils
 import android.text.format.DateFormat
+import android.text.style.ForegroundColorSpan
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.ViewOutlineProvider
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
-import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.TextClock
 import android.widget.TextView
+import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 class MainActivity : Activity() {
 
+    companion object {
+        const val PET = 0
+        const val HOME = 1
+        const val MIXER = 2
+        const val STATS = 3
+        const val FOCUS = 4
+        const val PC = 5
+        val TABS = listOf("PET", "HOME", "MIXER", "STATS", "FOCUS", "PC")
+    }
+
     private lateinit var prefs: Prefs
+    private var portrait = false
+    private var demo = false
+
+    private lateinit var topBar: TopBar
+    private lateinit var tabBar: TabBar
     private lateinit var container: FrameLayout
-    private lateinit var dots: LinearLayout
     private lateinit var pages: List<View>
     private var page = 0
 
+    // pet
     private lateinit var pet: PetView
 
-    private lateinit var weatherText: TextView
-    private lateinit var eventsText: TextView
+    // home
+    private lateinit var cpuGauge: GaugeView
+    private lateinit var gpuGauge: GaugeView
+    private lateinit var clockTime: TextView
+    private lateinit var clockAmPm: TextView
+    private lateinit var clockDate: TextView
+    private lateinit var weatherLine: TextView
+    private lateinit var nextEvent: TextView
+    private lateinit var art: ImageView
+    private lateinit var trackTitle: TextView
+    private lateinit var trackArtist: TextView
+    private lateinit var elapsed: TextView
+    private lateinit var total: TextView
+    private lateinit var progress: ProgressLine
+    private lateinit var playBtn: IconButton
 
+    // mixer
+    private lateinit var masterChannel: ChannelView
+    private lateinit var appsScroll: HorizontalScrollView
+    private lateinit var appsRow: LinearLayout
+    private lateinit var mixerHint: TextView
+    private val channels = LinkedHashMap<String, ChannelView>()
+    private val iconsRequested = HashSet<String>()
+
+    // stats
+    private lateinit var cpuStat: StatView
+    private lateinit var gpuStat: StatView
+    private lateinit var memStat: StatView
+    private lateinit var netStat: StatView
+    private lateinit var diskVal: TextView
+    private lateinit var vramVal: TextView
+    private lateinit var gpuTempVal: TextView
+    private lateinit var uptimeVal: TextView
+
+    // focus
     private lateinit var ring: RingView
     private lateinit var pomoTime: TextView
+    private lateinit var pomoPhase: TextView
     private lateinit var pomoLabel: TextView
     private lateinit var pomoSessions: TextView
-    private lateinit var pomoStart: Button
+    private lateinit var pomoStart: TextView
 
+    // pc
     private lateinit var pcGrid: LinearLayout
     private lateinit var pcStatus: TextView
 
     private lateinit var gestures: GestureDetector
+    private var swipeBlocked = false
     private val handler = Handler(Looper.getMainLooper())
     private val io = Executors.newCachedThreadPool()
+    private val poller = Executors.newSingleThreadScheduledExecutor()
+    private var pollTask: ScheduledFuture<*>? = null
     private var lastWeather = 0L
     private var lastCalendar = 0L
+    private var media: PcClient.Media? = null
+    private var lastArtId: String? = null
 
-    // ---------------------------------------------------------------- lifecycle
+    // ------------------------------------------------------------------ lifecycle
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Fonts.init(this)
         prefs = Prefs(this)
+        demo = intent?.getBooleanExtra("demo", false) ?: false
+        portrait = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (Build.VERSION.SDK_INT >= 28) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
 
-        val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        val root = FrameLayout(this).apply { background = CarbonDrawable(resources.displayMetrics.density) }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        topBar = TopBar(this).apply { onSettings = { openSettings() } }
         container = FrameLayout(this)
-        root.addView(container, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        tabBar = TabBar(this, TABS).apply { onSelect = { i -> showPage(i, i > page) } }
+        col.addView(topBar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        col.addView(container, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        col.addView(tabBar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        root.addView(col, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        root.setOnApplyWindowInsetsListener { v, insets ->
+            val c = insets.displayCutout
+            v.setPadding(c?.safeInsetLeft ?: 0, c?.safeInsetTop ?: 0, c?.safeInsetRight ?: 0, c?.safeInsetBottom ?: 0)
+            insets
+        }
+        setContentView(root)
 
         pet = PetView(this)
-        pages = listOf(pet, buildDashboard(), buildPomodoro(), buildPc())
+        pages = listOf(pet, buildHome(), buildMixer(), buildStats(), buildFocus(), buildPc())
         for (p in pages) {
             p.visibility = View.GONE
             container.addView(p, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         }
 
-        dots = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-        }
-        root.addView(dots, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-            bottomMargin = dp(8)
-        })
-
-        val gear = TextView(this).apply {
-            text = "⚙"
-            textSize = 24f
-            setTextColor(Color.parseColor("#55FFFFFF"))
-            setPadding(dp(18), dp(10), dp(18), dp(10))
-            setOnClickListener { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) }
-        }
-        root.addView(gear, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.END))
-        setContentView(root)
-
         gestures = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
-                if (e1 == null) return false
+                if (e1 == null || swipeBlocked) return false
                 val dx = e2.x - e1.x
                 val dy = e2.y - e1.y
                 if (abs(dx) > dp(70) && abs(dx) > abs(dy) * 1.5f) {
@@ -120,10 +189,13 @@ class MainActivity : Activity() {
             else pet.react(PetView.Mood.SURPRISED, 1500L)
         }
 
-        page = prefs.lastPage.coerceIn(0, pages.size - 1)
+        val startPage = if (demo) intent.getIntExtra("page", 0) else prefs.lastPage
+        page = startPage.coerceIn(0, pages.size - 1)
         showPage(page, forward = true, animate = false)
 
-        if (checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) {
+        if (demo) {
+            fillDemo()
+        } else if (checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.READ_CALENDAR), 1)
         }
     }
@@ -135,18 +207,27 @@ class MainActivity : Activity() {
             Pomodoro.focusMs = prefs.focusMin * 60_000L
             Pomodoro.breakMs = prefs.breakMin * 60_000L
         }
-        lastWeather = 0L   // settings may have changed: refresh now
+        lastWeather = 0L
         lastCalendar = 0L
-        pet.active = page == 0
-        if (page == 3) loadPcButtons()
+        pet.active = page == PET
+        if (page == PC && !demo) loadPcButtons()
         handler.removeCallbacks(ticker)
         handler.post(ticker)
+        pollTask?.cancel(false)
+        if (!demo) pollTask = poller.scheduleWithFixedDelay({ poll() }, 0L, 1L, TimeUnit.SECONDS)
     }
 
     override fun onPause() {
         super.onPause()
         handler.removeCallbacks(ticker)
+        pollTask?.cancel(false)
         pet.active = false
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        poller.shutdownNow()
+        io.shutdown()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -160,8 +241,22 @@ class MainActivity : Activity() {
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) swipeBlocked = touchBlocksSwipe(ev)
         gestures.onTouchEvent(ev)
         return super.dispatchTouchEvent(ev)
+    }
+
+    /** Faders and a scrollable mixer row need horizontal/vertical drags for themselves. */
+    private fun touchBlocksSwipe(ev: MotionEvent): Boolean {
+        if (page != MIXER) return false
+        val r = Rect()
+        val x = ev.rawX.toInt()
+        val y = ev.rawY.toInt()
+        val faders = channels.values.map { it.fader } + masterChannel.fader
+        for (f in faders) if (f.getGlobalVisibleRect(r) && r.contains(x, y)) return true
+        val row = appsScroll.getChildAt(0)
+        val scrollable = row != null && row.width > appsScroll.width
+        return scrollable && appsScroll.getGlobalVisibleRect(r) && r.contains(x, y)
     }
 
     private val ticker = object : Runnable {
@@ -169,13 +264,297 @@ class MainActivity : Activity() {
             Pomodoro.tick()
             updatePomodoro()
             updatePetMood()
-            refreshInfo()
+            updateClock()
+            updateMediaProgress()
+            if (!demo) refreshInfo()
             applyNightDim()
+            topBar.invalidate()
             handler.postDelayed(this, 500L)
         }
     }
 
-    // ---------------------------------------------------------------- pages
+    private fun openSettings() {
+        startActivity(Intent(this, SettingsActivity::class.java))
+    }
+
+    // ------------------------------------------------------------------ layout helpers
+
+    private fun lp(w: Int, h: Int, weight: Float = 0f, l: Int = 0, t: Int = 0, r: Int = 0, b: Int = 0) =
+        LinearLayout.LayoutParams(w, h, weight).apply { setMargins(dp(l), dp(t), dp(r), dp(b)) }
+
+    private fun vbox(gravity: Int = Gravity.NO_GRAVITY) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        this.gravity = gravity
+    }
+
+    private fun hbox(gravity: Int = Gravity.NO_GRAVITY) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        this.gravity = gravity
+    }
+
+    private fun pagePad(v: ViewGroup) = v.apply { setPadding(dp(8), dp(8), dp(8), dp(2)) }
+
+    // ------------------------------------------------------------------ pages
+
+    private fun buildHome(): View {
+        cpuGauge = GaugeView(this, "CPU").apply { sub = "RAM --" }
+        gpuGauge = GaugeView(this, "GPU").apply { sub = "--" }
+        val cpuPanel = Panel(this).apply { addView(cpuGauge) }
+        val gpuPanel = Panel(this).apply { addView(gpuGauge) }
+
+        // clock
+        val clock = Panel(this)
+        val clockCol = vbox(Gravity.CENTER)
+        val timeRow = hbox(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+        clockTime = cText(if (portrait) 72f else 54f, TEXT, numbers = true, weight = 600)
+        clockAmPm = cText(16f, DIM, numbers = true, weight = 600).apply { setPadding(dp(6), 0, 0, dp(10)) }
+        timeRow.addView(clockTime)
+        timeRow.addView(clockAmPm)
+        clockDate = cText(13f, DIM, weight = 600, spacing = 0.14f).apply { gravity = Gravity.CENTER }
+        weatherLine = cText(14f, DIM, weight = 500).apply {
+            gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        nextEvent = cText(12f, DIM, weight = 500).apply {
+            gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        clockCol.addView(timeRow, lp(WRAP_CONTENT, WRAP_CONTENT))
+        clockCol.addView(clockDate, lp(MATCH_PARENT, WRAP_CONTENT, t = 4))
+        clockCol.addView(weatherLine, lp(MATCH_PARENT, WRAP_CONTENT, t = 8))
+        clockCol.addView(nextEvent, lp(MATCH_PARENT, WRAP_CONTENT, t = 4))
+        clock.addView(clockCol, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+
+        // media
+        val mediaPanel = Panel(this)
+        val mCol = vbox()
+        val top = hbox(Gravity.CENTER_VERTICAL)
+        art = ImageView(this).apply {
+            setImageDrawable(NoteDrawable(resources.displayMetrics.density))
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, dpf(5f))
+                }
+            }
+            clipToOutline = true
+        }
+        val artSize = if (portrait) 72 else 60
+        top.addView(art, lp(dp(artSize), dp(artSize)))
+        val meta = vbox()
+        meta.addView(SectionLabel(this, "Now playing"), lp(MATCH_PARENT, WRAP_CONTENT))
+        trackTitle = cText(17f, TEXT, weight = 600).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            text = "Nothing playing"
+        }
+        trackArtist = cText(13f, DIM, weight = 500).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        meta.addView(trackTitle, lp(MATCH_PARENT, WRAP_CONTENT, t = 4))
+        meta.addView(trackArtist, lp(MATCH_PARENT, WRAP_CONTENT, t = 3))
+        top.addView(meta, lp(0, WRAP_CONTENT, 1f, l = 12))
+        mCol.addView(top, lp(MATCH_PARENT, WRAP_CONTENT))
+
+        val progRow = hbox(Gravity.CENTER_VERTICAL)
+        elapsed = cText(12f, DIM, numbers = true, weight = 600).apply { text = "0:00" }
+        total = cText(12f, DIM, numbers = true, weight = 600).apply { text = "0:00" }
+        progress = ProgressLine(this)
+        progRow.addView(elapsed)
+        progRow.addView(progress, lp(0, dp(10), 1f, l = 10, r = 10))
+        progRow.addView(total)
+        mCol.addView(progRow, lp(MATCH_PARENT, WRAP_CONTENT, t = 10))
+
+        val controls = hbox(Gravity.CENTER_VERTICAL)
+        val volDown = IconButton(this, Glyph.MINUS).apply { tint = DIM }
+        val prev = IconButton(this, Glyph.PREV)
+        playBtn = IconButton(this, Glyph.PLAY, hero = true)
+        val next = IconButton(this, Glyph.NEXT)
+        val volUp = IconButton(this, Glyph.PLUS).apply { tint = DIM }
+        volDown.setOnClickListener { pcAction("voldown") }
+        prev.setOnClickListener { pcAction("prev") }
+        playBtn.setOnClickListener {
+            media?.let { media = it.copy(playing = !it.playing, pos = currentPos(it), receivedAt = System.currentTimeMillis()) }
+            playBtn.glyph = if (media?.playing == true) Glyph.PAUSE else Glyph.PLAY
+            pcAction("playpause")
+        }
+        next.setOnClickListener { pcAction("next") }
+        volUp.setOnClickListener { pcAction("volup") }
+        controls.addView(volDown, lp(0, dp(46), 1f))
+        controls.addView(prev, lp(0, dp(46), 1f))
+        controls.addView(playBtn, lp(dp(60), dp(46)))
+        controls.addView(next, lp(0, dp(46), 1f))
+        controls.addView(volUp, lp(0, dp(46), 1f))
+        mCol.addView(controls, lp(MATCH_PARENT, WRAP_CONTENT, t = 8))
+        mediaPanel.addView(mCol, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER_VERTICAL))
+
+        return if (portrait) {
+            val v = pagePad(vbox())
+            v.addView(clock, lp(MATCH_PARENT, WRAP_CONTENT, b = 8))
+            v.addView(mediaPanel, lp(MATCH_PARENT, WRAP_CONTENT, b = 8))
+            val gauges = hbox()
+            gauges.addView(cpuPanel, lp(0, MATCH_PARENT, 1f, r = 4))
+            gauges.addView(gpuPanel, lp(0, MATCH_PARENT, 1f, l = 4))
+            v.addView(gauges, lp(MATCH_PARENT, 0, 1f))
+            v
+        } else {
+            val h = pagePad(hbox())
+            h.addView(cpuPanel, lp(0, MATCH_PARENT, 1f, r = 8))
+            val center = vbox()
+            center.addView(clock, lp(MATCH_PARENT, 0, 1f, b = 8))
+            center.addView(mediaPanel, lp(MATCH_PARENT, 0, 1.1f))
+            h.addView(center, lp(0, MATCH_PARENT, 1.25f, r = 8))
+            h.addView(gpuPanel, lp(0, MATCH_PARENT, 1f))
+            h
+        }
+    }
+
+    private fun buildMixer(): View {
+        val h = pagePad(hbox())
+        masterChannel = ChannelView(this, "master", "Master", true) { id, v, m -> sendMixer(id, v, m) }
+        h.addView(masterChannel, lp(dp(112), MATCH_PARENT, r = 8))
+        val right = FrameLayout(this)
+        appsScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        appsRow = hbox()
+        appsScroll.addView(appsRow, FrameLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT))
+        right.addView(appsScroll, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        mixerHint = cText(14f, DIM, weight = 500).apply {
+            gravity = Gravity.CENTER
+            text = "Apps that are playing sound show up here."
+        }
+        right.addView(mixerHint, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        h.addView(right, lp(0, MATCH_PARENT, 1f))
+        return h
+    }
+
+    private fun stripCell(label: String): Pair<View, TextView> {
+        val c = vbox(Gravity.CENTER)
+        c.addView(cText(10f, DIM, weight = 600, spacing = 0.16f).apply {
+            text = label.uppercase()
+            gravity = Gravity.CENTER
+        })
+        val v = cText(20f, TEXT, numbers = true, weight = 600).apply {
+            text = "--"
+            gravity = Gravity.CENTER
+        }
+        c.addView(v, lp(WRAP_CONTENT, WRAP_CONTENT, t = 3))
+        return Pair(c, v)
+    }
+
+    private fun buildStats(): View {
+        cpuStat = StatView(this, "CPU LOAD").apply { unit = "%" }
+        gpuStat = StatView(this, "GPU LOAD").apply { unit = "%" }
+        memStat = StatView(this, "MEMORY").apply { unit = "%" }
+        netStat = StatView(this, "NETWORK").apply { scaleMax = null; unit = "KB/s" }
+
+        val strip = Panel(this).apply { setPadding(dp(8), dp(10), dp(8), dp(10)) }
+        val sRow = hbox(Gravity.CENTER_VERTICAL)
+        val disk = stripCell("Disk C:")
+        val vram = stripCell("VRAM")
+        val temp = stripCell("GPU temp")
+        val up = stripCell("Uptime")
+        diskVal = disk.second
+        vramVal = vram.second
+        gpuTempVal = temp.second
+        uptimeVal = up.second
+        for (c in listOf(disk, vram, temp, up)) sRow.addView(c.first, lp(0, WRAP_CONTENT, 1f))
+        strip.addView(sRow, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+
+        val v = pagePad(vbox())
+        if (portrait) {
+            val r1 = hbox()
+            r1.addView(cpuStat, lp(0, MATCH_PARENT, 1f, r = 4))
+            r1.addView(gpuStat, lp(0, MATCH_PARENT, 1f, l = 4))
+            val r2 = hbox()
+            r2.addView(memStat, lp(0, MATCH_PARENT, 1f, r = 4))
+            r2.addView(netStat, lp(0, MATCH_PARENT, 1f, l = 4))
+            v.addView(r1, lp(MATCH_PARENT, 0, 1f, b = 8))
+            v.addView(r2, lp(MATCH_PARENT, 0, 1f, b = 8))
+        } else {
+            val r = hbox()
+            r.addView(cpuStat, lp(0, MATCH_PARENT, 1f, r = 8))
+            r.addView(gpuStat, lp(0, MATCH_PARENT, 1f, r = 8))
+            r.addView(memStat, lp(0, MATCH_PARENT, 1f, r = 8))
+            r.addView(netStat, lp(0, MATCH_PARENT, 1f))
+            v.addView(r, lp(MATCH_PARENT, 0, 1f, b = 8))
+        }
+        v.addView(strip, lp(MATCH_PARENT, WRAP_CONTENT))
+        return v
+    }
+
+    private fun buildFocus(): View {
+        val ringPanel = Panel(this)
+        val ringBox = FrameLayout(this)
+        ring = RingView(this)
+        ringBox.addView(ring, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        val center = vbox(Gravity.CENTER)
+        pomoPhase = cText(11f, DIM, weight = 600, spacing = 0.2f).apply { gravity = Gravity.CENTER }
+        pomoTime = cText(if (portrait) 64f else 56f, TEXT, numbers = true, weight = 600).apply { gravity = Gravity.CENTER }
+        center.addView(pomoPhase)
+        center.addView(pomoTime)
+        ringBox.addView(center, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
+        ringPanel.addView(ringBox)
+
+        val ctrl = Panel(this)
+        val c = vbox(Gravity.CENTER_VERTICAL)
+        c.addView(SectionLabel(this, "Focus timer"), lp(MATCH_PARENT, WRAP_CONTENT))
+        pomoLabel = cText(28f, TEXT, weight = 600)
+        pomoSessions = cText(14f, DIM, weight = 500)
+        c.addView(pomoLabel, lp(MATCH_PARENT, WRAP_CONTENT, t = 10))
+        c.addView(pomoSessions, lp(MATCH_PARENT, WRAP_CONTENT, t = 4, b = 18))
+        val buttons = hbox()
+        pomoStart = cockpitButton("Start", hero = true) { Pomodoro.startOrPause(); updatePomodoro() }
+        buttons.addView(pomoStart, lp(0, dp(46), 1.2f, r = 8))
+        buttons.addView(cockpitButton("Skip") { Pomodoro.skip(); updatePomodoro() }, lp(0, dp(46), 1f, r = 8))
+        buttons.addView(cockpitButton("Reset") { Pomodoro.reset(); updatePomodoro() }, lp(0, dp(46), 1f))
+        c.addView(buttons, lp(MATCH_PARENT, WRAP_CONTENT))
+        c.addView(cText(12f, FAINT, weight = 500).apply {
+            text = "The pet watches you focus on the PET tab."
+        }, lp(MATCH_PARENT, WRAP_CONTENT, t = 14))
+        ctrl.addView(c, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+
+        return if (portrait) {
+            val v = pagePad(vbox())
+            v.addView(ringPanel, lp(MATCH_PARENT, 0, 1.2f, b = 8))
+            v.addView(ctrl, lp(MATCH_PARENT, 0, 1f))
+            v
+        } else {
+            val h = pagePad(hbox())
+            h.addView(ringPanel, lp(0, MATCH_PARENT, 1f, r = 8))
+            h.addView(ctrl, lp(0, MATCH_PARENT, 1.2f))
+            h
+        }
+    }
+
+    private fun buildPc(): View {
+        val panel = Panel(this)
+        val c = vbox()
+        val head = hbox(Gravity.CENTER_VERTICAL)
+        head.addView(SectionLabel(this, "PC control"), lp(0, WRAP_CONTENT, 1f))
+        head.addView(cockpitButton("Reload") { loadPcButtons() }, lp(WRAP_CONTENT, dp(38), r = 8))
+        head.addView(cockpitButton("Second monitor", hero = true) { openSpacedesk() }, lp(WRAP_CONTENT, dp(38)))
+        c.addView(head, lp(MATCH_PARENT, WRAP_CONTENT))
+        pcStatus = cText(13f, DIM, weight = 500)
+        c.addView(pcStatus, lp(MATCH_PARENT, WRAP_CONTENT, t = 6))
+        pcGrid = vbox()
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(pcGrid)
+        }
+        c.addView(scroll, lp(MATCH_PARENT, 0, 1f, t = 8))
+        panel.addView(c, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        val wrap = pagePad(FrameLayout(this))
+        wrap.addView(panel, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        return wrap
+    }
+
+    // ------------------------------------------------------------------ paging
 
     private fun showPage(target: Int, forward: Boolean, animate: Boolean = true) {
         val n = (target + pages.size) % pages.size
@@ -187,8 +566,8 @@ class MainActivity : Activity() {
             old.animate().cancel()
             new.translationX = if (forward) w else -w
             new.visibility = View.VISIBLE
-            new.animate().translationX(0f).setDuration(250L).start()
-            old.animate().translationX(if (forward) -w else w).setDuration(250L).withEndAction {
+            new.animate().translationX(0f).setDuration(220L).start()
+            old.animate().translationX(if (forward) -w else w).setDuration(220L).withEndAction {
                 if (pages[page] !== old) old.visibility = View.GONE
                 old.translationX = 0f
             }.start()
@@ -198,149 +577,293 @@ class MainActivity : Activity() {
             new.visibility = View.VISIBLE
         }
         page = n
-        prefs.lastPage = n
-        pet.active = n == 0
-        updateDots()
-        if (n == 3) loadPcButtons()
+        if (!demo) prefs.lastPage = n
+        tabBar.active = n
+        pet.active = n == PET
+        if (n == PC && !demo) loadPcButtons()
     }
 
-    private fun updateDots() {
-        dots.removeAllViews()
-        for (i in pages.indices) {
-            val d = View(this).apply {
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(if (i == page) ACCENT else Color.parseColor("#33FFFFFF"))
+    // ------------------------------------------------------------------ PC data
+
+    private fun poll() {
+        if (prefs.pcAddress.isBlank()) {
+            runOnUiThread { topBar.linked = null }
+            return
+        }
+        try {
+            val st = PcClient.state(prefs)
+            val m = st.media
+            var artBmp: Bitmap? = null
+            var artChanged = false
+            if (m != null && m.artId != lastArtId) {
+                artChanged = true
+                artBmp = if (m.artId.isNotEmpty()) PcClient.bytes(prefs, "/art")?.let {
+                    BitmapFactory.decodeByteArray(it, 0, it.size)
+                } else null
+                lastArtId = m.artId
+            }
+            val icons = HashMap<String, Bitmap>()
+            for (a in st.apps) {
+                if (a.icon && iconsRequested.add(a.id)) {
+                    PcClient.bytes(prefs, "/icon/" + Uri.encode(a.id))?.let { b ->
+                        BitmapFactory.decodeByteArray(b, 0, b.size)?.let { icons[a.id] = it }
+                    }
                 }
             }
-            dots.addView(d, LinearLayout.LayoutParams(dp(7), dp(7)).apply { setMargins(dp(5), 0, dp(5), 0) })
+            runOnUiThread {
+                topBar.linked = true
+                applyState(st)
+                if (artChanged) setArt(artBmp)
+                for ((id, bmp) in icons) channels[id]?.setIcon(bmp)
+            }
+        } catch (e: Exception) {
+            runOnUiThread { topBar.linked = false }
         }
     }
 
-    // Page 2: clock, weather, calendar
-    private fun buildDashboard(): View {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(40), dp(20), dp(40), dp(30))
-        }
-        val left = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val clock = TextClock(this).apply {
-            format12Hour = "h:mm"
-            format24Hour = "HH:mm"
-            textSize = 104f
-            includeFontPadding = false
-            setTextColor(Color.WHITE)
-            typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
-        }
-        val date = TextClock(this).apply {
-            format12Hour = "EEEE, MMMM d"
-            format24Hour = "EEEE, d MMMM"
-            textSize = 24f
-            setTextColor(ACCENT)
-        }
-        left.addView(clock)
-        left.addView(date)
-
-        val right = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        weatherText = text(28f, Color.WHITE).apply { text = "Loading weather…" }
-        eventsText = text(19f, Color.parseColor("#C8D2D8"))
-        right.addView(weatherText)
-        right.addView(text(15f, MUTED).apply {
-            text = "Up next"
-            setPadding(0, dp(18), 0, dp(4))
-        })
-        right.addView(eventsText)
-
-        row.addView(left, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1.25f))
-        row.addView(right, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        return row
+    private fun setArt(b: Bitmap?) {
+        if (b != null) art.setImageBitmap(b) else art.setImageDrawable(NoteDrawable(resources.displayMetrics.density))
     }
 
-    // Page 3: Pomodoro
-    private fun buildPomodoro(): View {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(dp(32), dp(20), dp(32), dp(30))
-        }
-        val ringBox = FrameLayout(this)
-        ring = RingView(this)
-        ringBox.addView(ring, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        pomoTime = text(64f, Color.WHITE).apply {
-            gravity = Gravity.CENTER
-            typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
-        }
-        ringBox.addView(pomoTime, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
+    private fun gb(v: Float) = String.format(Locale.US, if (v >= 100f) "%.0f" else "%.1f", v)
 
-        val controls = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(36), 0, 0, 0)
-        }
-        pomoLabel = text(30f, Color.WHITE)
-        pomoSessions = text(16f, MUTED).apply { setPadding(0, dp(4), 0, dp(20)) }
-        pomoStart = pill("Start", ACCENT, Color.BLACK) { Pomodoro.startOrPause(); updatePomodoro() }
-        val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        buttons.addView(pomoStart, LinearLayout.LayoutParams(dp(130), dp(56)))
-        buttons.addView(pill("Skip", CARD, Color.WHITE) { Pomodoro.skip(); updatePomodoro() },
-            LinearLayout.LayoutParams(dp(100), dp(56)).apply { leftMargin = dp(10) })
-        buttons.addView(pill("Reset", CARD, Color.WHITE) { Pomodoro.reset(); updatePomodoro() },
-            LinearLayout.LayoutParams(dp(100), dp(56)).apply { leftMargin = dp(10) })
-        controls.addView(pomoLabel)
-        controls.addView(pomoSessions)
-        controls.addView(buttons)
-
-        row.addView(ringBox, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
-        row.addView(controls, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1.3f))
-        return row
+    private fun rate(bytesPerSec: Float): Pair<String, String> = when {
+        bytesPerSec >= 1_000_000f -> Pair(String.format(Locale.US, "%.1f", bytesPerSec / 1_000_000f), "MB/s")
+        else -> Pair(String.format(Locale.US, "%.0f", bytesPerSec / 1_000f), "KB/s")
     }
 
-    // Page 4: PC control buttons + second monitor
-    private fun buildPc(): View {
-        val col = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(28), dp(16), dp(64), dp(26))
-        }
-        val top = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        pcStatus = text(15f, MUTED)
-        top.addView(pcStatus, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        top.addView(pill("Reload", CARD, Color.WHITE) { loadPcButtons() },
-            LinearLayout.LayoutParams(dp(100), dp(44)))
-        top.addView(pill("Second monitor", ACCENT, Color.BLACK) { openSpacedesk() },
-            LinearLayout.LayoutParams(dp(170), dp(44)).apply { leftMargin = dp(10) })
-
-        pcGrid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val scroll = ScrollView(this).apply { addView(pcGrid) }
-        col.addView(top)
-        col.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(12) })
-        return col
+    private fun uptime(sec: Long): String {
+        val d = sec / 86400
+        val h = (sec % 86400) / 3600
+        val m = (sec % 3600) / 60
+        return if (d > 0) "${d}d ${h}h" else "${h}h ${m}m"
     }
 
-    // ---------------------------------------------------------------- updates
+    private fun applyState(st: PcClient.State) {
+        val s = st.stats
+        if (s != null) {
+            cpuGauge.setValue(s.cpu)
+            cpuGauge.sub = "RAM ${s.ram.roundToInt()}%"
+            val g = s.gpu
+            gpuGauge.setValue(g?.load)
+            gpuGauge.sub = when {
+                g?.temp != null -> "${g.temp.roundToInt()}°C"
+                g?.vramUsed != null -> "VRAM ${gb(g.vramUsed)} GB"
+                else -> "--"
+            }
+
+            cpuStat.value = "${s.cpu.roundToInt()}"
+            cpuStat.sub = "Up ${uptime(s.uptime)}"
+            cpuStat.push(s.cpu)
+            gpuStat.value = g?.load?.let { "${it.roundToInt()}" } ?: "--"
+            gpuStat.sub = listOfNotNull(g?.name?.takeIf { it.isNotBlank() }?.let { shortGpu(it) },
+                g?.temp?.let { "${it.roundToInt()}°C" }).joinToString(" · ")
+            gpuStat.push(g?.load)
+            memStat.value = "${s.ram.roundToInt()}"
+            memStat.sub = "${gb(s.ramUsed)} of ${gb(s.ramTotal)} GB"
+            memStat.push(s.ram)
+            val down = rate(s.netDown)
+            val upRate = rate(s.netUp)
+            netStat.value = down.first
+            netStat.unit = down.second
+            netStat.sub = "Up ${upRate.first} ${upRate.second}"
+            netStat.push(s.netDown)
+
+            diskVal.text = "${s.disk.roundToInt()}%"
+            vramVal.text = when {
+                g?.vramUsed != null && g.vramTotal != null -> "${gb(g.vramUsed)} / ${gb(g.vramTotal)} GB"
+                g?.vramUsed != null -> "${gb(g.vramUsed)} GB"
+                else -> "--"
+            }
+            gpuTempVal.text = g?.temp?.let { "${it.roundToInt()}°C" } ?: "--"
+            uptimeVal.text = uptime(s.uptime)
+        }
+
+        media = st.media
+        val m = st.media
+        if (m == null || m.title.isBlank()) {
+            trackTitle.text = "Nothing playing"
+            trackArtist.text = ""
+            playBtn.glyph = Glyph.PLAY
+        } else {
+            trackTitle.text = m.title
+            trackArtist.text = m.artist
+            playBtn.glyph = if (m.playing) Glyph.PAUSE else Glyph.PLAY
+        }
+        updateMediaProgress()
+
+        st.masterVol?.let { masterChannel.update(it, st.masterMute) }
+        val ids = st.apps.map { it.id }.toSet()
+        val gone = channels.keys.filter { it !in ids }
+        for (id in gone) channels.remove(id)?.let { appsRow.removeView(it) }
+        for ((i, a) in st.apps.withIndex()) {
+            val ch = channels.getOrPut(a.id) {
+                ChannelView(this, a.id, a.name, false) { id, v, mu -> sendMixer(id, v, mu) }.also {
+                    appsRow.addView(it, i.coerceAtMost(appsRow.childCount), lp(dp(98), MATCH_PARENT, r = 8))
+                }
+            }
+            ch.update(a.vol, a.mute)
+        }
+        mixerHint.visibility = if (channels.isEmpty()) View.VISIBLE else View.GONE
+    }
+
+    private fun shortGpu(name: String) = name
+        .replace("NVIDIA ", "").replace("GeForce ", "").replace("AMD ", "").replace("Radeon ", "")
+        .replace("(TM)", "").replace("(R)", "").trim()
+
+    private fun currentPos(m: PcClient.Media): Float =
+        if (m.playing) (m.pos + (System.currentTimeMillis() - m.receivedAt) / 1000f).coerceAtMost(m.dur.coerceAtLeast(0f))
+        else m.pos
+
+    private fun mmss(sec: Float): String {
+        val s = sec.coerceAtLeast(0f).toInt()
+        return String.format(Locale.US, "%d:%02d", s / 60, s % 60)
+    }
+
+    private fun updateMediaProgress() {
+        val m = media
+        if (m == null || m.dur <= 0f) {
+            elapsed.text = "0:00"
+            total.text = "0:00"
+            progress.progress = 0f
+            return
+        }
+        val p = currentPos(m)
+        elapsed.text = mmss(p)
+        total.text = mmss(m.dur)
+        progress.progress = p / m.dur
+    }
+
+    private fun pcAction(name: String) {
+        if (demo) return
+        io.execute {
+            try {
+                PcClient.action(prefs, name)
+            } catch (e: Exception) {
+                runOnUiThread { topBar.linked = false }
+            }
+        }
+    }
+
+    private fun sendMixer(id: String, vol: Float?, mute: String?) {
+        if (demo) return
+        io.execute {
+            try {
+                PcClient.mixer(prefs, id, vol, mute)
+            } catch (e: Exception) {
+                runOnUiThread { topBar.linked = false }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ clock, weather, calendar
+
+    private fun updateClock() {
+        val now = Date()
+        val h24 = DateFormat.is24HourFormat(this)
+        clockTime.text = DateFormat.format(if (h24) "HH:mm" else "h:mm", now)
+        clockAmPm.text = if (h24) "" else DateFormat.format("a", now).toString().uppercase()
+        clockDate.text = SimpleDateFormat("EEEE, MMM d", Locale.US).format(now).uppercase()
+    }
+
+    private fun setWeather(w: Weather.Now) {
+        topBar.outTemp = "${w.temp}${w.unit}"
+        val sb = SpannableStringBuilder()
+        fun add(t: String, color: Int) {
+            val start = sb.length
+            sb.append(t)
+            sb.setSpan(ForegroundColorSpan(color), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        add(Weather.describe(w.code).ifBlank { "Weather" }, DIM)
+        add("  ·  H ", DIM)
+        add("${w.hi}°", TEXT)
+        add(" L ", DIM)
+        add("${w.lo}°", TEXT)
+        add("  ·  ${w.place}", DIM)
+        weatherLine.text = sb
+    }
+
+    private fun refreshInfo() {
+        val now = System.currentTimeMillis()
+        if (now - lastWeather > 15 * 60_000L) {
+            lastWeather = now
+            io.execute {
+                try {
+                    val w = Weather.fetch(prefs)
+                    runOnUiThread {
+                        if (w == null) weatherLine.text = "Tap the gear to set your city" else setWeather(w)
+                    }
+                } catch (e: IllegalStateException) {
+                    runOnUiThread { weatherLine.text = e.message ?: "Weather unavailable" }
+                } catch (e: Exception) {
+                    lastWeather = now - 13 * 60_000L // retry in ~2 minutes
+                    runOnUiThread { weatherLine.text = "Weather unavailable" }
+                }
+            }
+        }
+        if (now - lastCalendar > 5 * 60_000L) {
+            lastCalendar = now
+            io.execute {
+                val msg = try {
+                    val events = CalendarReader.upcoming(this, 1)
+                    when {
+                        events == null -> "Allow calendar access to see events"
+                        events.isEmpty() -> ""
+                        else -> "NEXT  " + formatEvent(events[0])
+                    }
+                } catch (e: Exception) {
+                    ""
+                }
+                runOnUiThread {
+                    nextEvent.text = msg
+                    nextEvent.visibility = if (msg.isEmpty()) View.GONE else View.VISIBLE
+                }
+            }
+        }
+    }
+
+    private fun formatEvent(e: CalendarReader.Event): String {
+        val cal = Calendar.getInstance().apply { timeInMillis = e.begin }
+        val today = Calendar.getInstance()
+        val dayDiff = (cal.get(Calendar.YEAR) - today.get(Calendar.YEAR)) * 366 +
+            cal.get(Calendar.DAY_OF_YEAR) - today.get(Calendar.DAY_OF_YEAR)
+        val time = DateFormat.getTimeFormat(this).format(Date(e.begin))
+        val day = when {
+            e.allDay -> "All day"
+            dayDiff <= 0 -> time
+            dayDiff == 1 -> "Tmrw $time"
+            else -> DateFormat.format("EEE", cal).toString() + " " + time
+        }
+        return "$day  ·  ${e.title}"
+    }
+
+    // ------------------------------------------------------------------ focus + pet
 
     private fun updatePomodoro() {
         val rem = Pomodoro.remaining()
         val secs = (rem + 999L) / 1000L
-        pomoTime.text = String.format(Locale.US, "%d:%02d", secs / 60L, secs % 60L)
+        val t = String.format(Locale.US, "%d:%02d", secs / 60L, secs % 60L)
+        pomoTime.text = t
         ring.progress = if (Pomodoro.phase == Pomodoro.Phase.IDLE) 0f else 1f - rem.toFloat() / Pomodoro.total()
-        ring.ringColor = if (Pomodoro.phase == Pomodoro.Phase.BREAK) GREEN else ACCENT
+        ring.onBreak = Pomodoro.phase == Pomodoro.Phase.BREAK
+        pomoPhase.text = when (Pomodoro.phase) {
+            Pomodoro.Phase.IDLE -> "READY"
+            Pomodoro.Phase.FOCUS -> "FOCUS"
+            Pomodoro.Phase.BREAK -> "BREAK"
+        }
         pomoLabel.text = when (Pomodoro.phase) {
             Pomodoro.Phase.IDLE -> "Ready to focus"
-            Pomodoro.Phase.FOCUS -> if (Pomodoro.running) "Focus time" else "Focus (paused)"
-            Pomodoro.Phase.BREAK -> if (Pomodoro.running) "Break time" else "Break (paused)"
+            Pomodoro.Phase.FOCUS -> if (Pomodoro.running) "Focus time" else "Focus paused"
+            Pomodoro.Phase.BREAK -> if (Pomodoro.running) "Break time" else "Break paused"
         }
         pomoSessions.text = "Sessions done: ${Pomodoro.sessionsDone}"
         pomoStart.text = when {
-            Pomodoro.running -> "Pause"
-            Pomodoro.phase == Pomodoro.Phase.IDLE -> "Start"
-            else -> "Resume"
+            Pomodoro.running -> "PAUSE"
+            Pomodoro.phase == Pomodoro.Phase.IDLE -> "START"
+            else -> "RESUME"
         }
         pet.caption = if (Pomodoro.running) {
-            (if (Pomodoro.phase == Pomodoro.Phase.FOCUS) "Focus  " else "Break  ") + pomoTime.text
+            (if (Pomodoro.phase == Pomodoro.Phase.FOCUS) "FOCUS  " else "BREAK  ") + t
         } else {
             DateFormat.getTimeFormat(this).format(Date())
         }
@@ -355,13 +878,14 @@ class MainActivity : Activity() {
         pet.baseMood = when {
             Pomodoro.running && Pomodoro.phase == Pomodoro.Phase.FOCUS -> PetView.Mood.FOCUS
             Pomodoro.running && Pomodoro.phase == Pomodoro.Phase.BREAK -> PetView.Mood.RELAXED
-            isNight() -> PetView.Mood.SLEEPY
+            !demo && isNight() -> PetView.Mood.SLEEPY
             else -> PetView.Mood.IDLE
         }
     }
 
     private fun applyNightDim() {
-        val target = if (prefs.nightDim && isNight()) 0.02f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        val target = if (!demo && prefs.nightDim && isNight()) 0.02f
+        else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
         val lp = window.attributes
         if (lp.screenBrightness != target) {
             lp.screenBrightness = target
@@ -369,59 +893,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun refreshInfo() {
-        val now = System.currentTimeMillis()
-        if (now - lastWeather > 15 * 60_000L) {
-            lastWeather = now
-            io.execute {
-                val msg = try {
-                    val w = Weather.fetch(prefs)
-                    if (w == null) "Tap ⚙ to set your city"
-                    else "${w.temp}${w.unit}  ${Weather.describe(w.code)}\n" +
-                        "H ${w.hi}°  L ${w.lo}°  ·  ${w.place}"
-                } catch (e: IllegalStateException) {
-                    e.message ?: "Weather unavailable"
-                } catch (e: Exception) {
-                    lastWeather = now - 13 * 60_000L // retry in ~2 minutes
-                    "Weather unavailable (no internet?)"
-                }
-                runOnUiThread { weatherText.text = msg }
-            }
-        }
-        if (now - lastCalendar > 5 * 60_000L) {
-            lastCalendar = now
-            io.execute {
-                val msg = try {
-                    val events = CalendarReader.upcoming(this)
-                    when {
-                        events == null -> "Allow calendar access to see events"
-                        events.isEmpty() -> "Nothing in the next 3 days"
-                        else -> events.joinToString("\n") { formatEvent(it) }
-                    }
-                } catch (e: Exception) {
-                    "Couldn't read calendar"
-                }
-                runOnUiThread { eventsText.text = msg }
-            }
-        }
-    }
-
-    private fun formatEvent(e: CalendarReader.Event): String {
-        val cal = Calendar.getInstance().apply { timeInMillis = e.begin }
-        val today = Calendar.getInstance()
-        val dayDiff = (cal.get(Calendar.YEAR) - today.get(Calendar.YEAR)) * 366 +
-            cal.get(Calendar.DAY_OF_YEAR) - today.get(Calendar.DAY_OF_YEAR)
-        val day = when {
-            e.allDay -> "All day"
-            dayDiff <= 0 -> DateFormat.getTimeFormat(this).format(Date(e.begin))
-            dayDiff == 1 -> "Tmrw " + DateFormat.getTimeFormat(this).format(Date(e.begin))
-            else -> DateFormat.format("EEE", cal).toString() + " " +
-                DateFormat.getTimeFormat(this).format(Date(e.begin))
-        }
-        return "$day  ·  ${e.title}"
-    }
-
-    // ---------------------------------------------------------------- PC control
+    // ------------------------------------------------------------------ PC buttons + spacedesk
 
     private fun loadPcButtons() {
         pcStatus.text = "Connecting to your PC…"
@@ -430,7 +902,7 @@ class MainActivity : Activity() {
                 val list = PcClient.buttons(prefs)
                 runOnUiThread {
                     renderPcButtons(list)
-                    pcStatus.text = "Connected to your PC"
+                    pcStatus.text = "Connected. Edit desk_buddy_buttons.json on the PC to change these."
                 }
             } catch (e: Exception) {
                 val msg = if (e is IllegalStateException) e.message
@@ -445,16 +917,16 @@ class MainActivity : Activity() {
 
     private fun renderPcButtons(list: List<PcClient.Btn>) {
         pcGrid.removeAllViews()
-        val perRow = 4
+        val perRow = if (portrait) 3 else 4
         for (start in list.indices step perRow) {
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val row = hbox()
             for (i in start until start + perRow) {
-                val lp = LinearLayout.LayoutParams(0, dp(84), 1f).apply { setMargins(dp(5), dp(5), dp(5), dp(5)) }
+                val l = lp(0, dp(64), 1f, l = 4, t = 4, r = 4, b = 4)
                 if (i < list.size) {
                     val b = list[i]
-                    row.addView(pill(b.label, CARD, Color.WHITE) { pressPc(b) }, lp)
+                    row.addView(cockpitButton(b.label) { pressPc(b) }, l)
                 } else {
-                    row.addView(View(this), lp)
+                    row.addView(View(this), l)
                 }
             }
             pcGrid.addView(row)
@@ -462,6 +934,7 @@ class MainActivity : Activity() {
     }
 
     private fun pressPc(b: PcClient.Btn) {
+        if (demo) return
         io.execute {
             val msg = try {
                 PcClient.press(prefs, b.id)
@@ -483,7 +956,7 @@ class MainActivity : Activity() {
             startActivity(launch)
             return
         }
-        pcStatus.text = "Install spacedesk on this phone and your PC to use it as a second monitor"
+        pcStatus.text = "Install spacedesk on this phone and your PC to use it as a second monitor."
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=spacedesk")))
         } catch (e: Exception) {
@@ -494,7 +967,40 @@ class MainActivity : Activity() {
         }
     }
 
-    // ---------------------------------------------------------------- helpers
+    // ------------------------------------------------------------------ demo data (for screenshots)
+
+    private fun fillDemo() {
+        topBar.linked = true
+        setWeather(Weather.Now("Denver", 34, 2, 41, 22, "°F"))
+        nextEvent.text = "NEXT  10:30 AM  ·  Team standup"
+        Pomodoro.demo(9 * 60_000L + 26_000L)
+        val apps = listOf(
+            PcClient.App("spotify.exe", "Spotify", 0.72f, false, false),
+            PcClient.App("chrome.exe", "Chrome", 0.45f, false, false),
+            PcClient.App("discord.exe", "Discord", 0.58f, true, false),
+            PcClient.App("game.exe", "Game", 0.86f, false, false)
+        )
+        for (i in 0 until 60) {
+            val t = i / 6f
+            cpuStat.push(22f + 10f * sin(t) + (i % 7))
+            gpuStat.push(55f + 15f * sin(t * 0.7f + 1f) + (i % 5))
+            memStat.push(41f + 2f * sin(t * 0.3f))
+            netStat.push(2_000_000f + 1_800_000f * sin(t * 1.3f) + 300_000f * (i % 4))
+        }
+        val st = PcClient.State(
+            PcClient.Stats(23f, 41f, 13.1f, 32f, 4_200_000f, 310_000f, 62f, 590f, 953f, 3 * 3600L + 12 * 60L,
+                PcClient.Gpu(64f, 61f, 6.2f, 12f, "NVIDIA GeForce RTX 4070")),
+            PcClient.Media("Night Drive", "Neon Coast", true, 95f, 241f, "", System.currentTimeMillis()),
+            0.64f, false, apps
+        )
+        applyState(st)
+        renderPcButtons(listOf("Play / Pause", "Previous", "Next", "Mute", "Volume down", "Volume up",
+            "Show desktop", "Task view", "Screenshot", "Lock PC", "Calculator", "YouTube")
+            .mapIndexed { i, l -> PcClient.Btn(i.toString(), l) })
+        pcStatus.text = "Connected. Edit desk_buddy_buttons.json on the PC to change these."
+    }
+
+    // ------------------------------------------------------------------ misc
 
     private fun chime() {
         try {
@@ -502,29 +1008,6 @@ class MainActivity : Activity() {
             tg.startTone(ToneGenerator.TONE_PROP_ACK, 500)
             handler.postDelayed({ tg.release() }, 800L)
         } catch (ignored: Exception) {
-        }
-    }
-
-    private fun text(size: Float, color: Int): TextView = TextView(this).apply {
-        textSize = size
-        setTextColor(color)
-    }
-
-    private fun pill(label: String, bg: Int, fg: Int, onClick: () -> Unit): Button = Button(this).apply {
-        text = label
-        isAllCaps = false
-        textSize = 17f
-        setTextColor(fg)
-        stateListAnimator = null
-        background = GradientDrawable().apply {
-            cornerRadius = dp(18).toFloat()
-            setColor(bg)
-        }
-        setOnClickListener {
-            animate().scaleX(0.94f).scaleY(0.94f).setDuration(70L).withEndAction {
-                animate().scaleX(1f).scaleY(1f).setDuration(90L).start()
-            }.start()
-            onClick()
         }
     }
 

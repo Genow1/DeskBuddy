@@ -1,0 +1,9 @@
+pynput
+psutil
+pycaw
+comtypes
+nvidia-ml-py
+winrt-runtime
+winrt-Windows.Foundation
+winrt-Windows.Media.Control
+winrt-Windows.Storage.Streams

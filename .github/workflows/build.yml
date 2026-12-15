@@ -38,3 +38,44 @@ jobs:
           gh release create latest DeskBuddy.apk --title "Desk Buddy (latest build)" --notes "Download DeskBuddy.apk on your phone and tap it to install." --latest
         env:
           GH_TOKEN: ${{ github.token }}
+
+  screenshots:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[shots]')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: DeskBuddy-apk
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run the app on an emulator and take screenshots
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: mv app-debug.apk DeskBuddy.apk && bash .github/scripts/screens.sh
+
+      - name: Publish screenshots
+        run: |
+          gh release delete screenshots --yes --cleanup-tag || true
+          gh release create screenshots shots/*.png --title "Desk Buddy screenshots" --notes "Demo-mode screenshots from the emulator." --prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: shots/
