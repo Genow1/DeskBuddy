@@ -16,8 +16,8 @@ Tap the ⚙ gear (top right) for settings.
 1. Create a free account at github.com. Click **+ > New repository**, name it `DeskBuddy`, and click **Create repository**.
 2. Click **uploading an existing file**. Open the unzipped `DeskBuddy` folder, select **everything inside it** (including the `.github` folder), drag it onto the page, and click **Commit changes**.
 3. Open the **Actions** tab. A "Build Desk Buddy APK" run starts on its own and takes about 3 to 5 minutes. A green check means it worked.
-4. Click the finished run. Under **Artifacts**, download **DeskBuddy-apk**. It's a zip containing `app-debug.apk`.
-5. Get the APK onto the A42 (email it to yourself, use Google Drive, or copy it over USB). Tap it and allow **Install unknown apps** for the app you opened it with.
+4. On the A42, open the repo's **Releases** page (`https://github.com/<you>/<repo>/releases/latest`) and download **DeskBuddy.apk**.
+5. Tap it and allow **Install unknown apps** for the app you opened it with.
 
 If the run shows a red ✗, click it, open the failed step, and copy the error text.
 

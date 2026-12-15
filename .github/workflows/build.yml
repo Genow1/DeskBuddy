@@ -4,6 +4,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -26,3 +29,12 @@ jobs:
         with:
           name: DeskBuddy-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Publish the APK as the latest release
+        if: github.ref == 'refs/heads/main'
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk DeskBuddy.apk
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest DeskBuddy.apk --title "Desk Buddy (latest build)" --notes "Download DeskBuddy.apk on your phone and tap it to install." --latest
+        env:
+          GH_TOKEN: ${{ github.token }}
