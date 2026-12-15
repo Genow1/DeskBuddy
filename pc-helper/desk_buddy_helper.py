@@ -27,7 +27,7 @@ from pathlib import Path
 try:
     from pynput.keyboard import Controller, Key
 except ImportError:
-    print("This helper needs the 'pynput' package. Install it with:\n\n    pip install pynput\n")
+    print("This helper needs the 'pynput' package. Install it with:\n\n    python -m pip install pynput\n")
     sys.exit(1)
 
 PORT = 8765

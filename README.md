@@ -45,7 +45,7 @@ Desk Buddy opens on the phone and stays installed after you unplug it.
 ## 3. PC control buttons (optional)
 
 1. Install Python 3 from https://www.python.org (on Windows, tick "Add Python to PATH").
-2. Double-click `start_helper.bat` in the `pc-helper` folder. The first time, it installs what it needs. (On a Mac, run `pip install pynput` and then `python desk_buddy_helper.py` instead.)
+2. Double-click `start_helper.bat` in the `pc-helper` folder. The first time, it installs what it needs. (On a Mac, run `python -m pip install pynput` and then `python desk_buddy_helper.py` instead.)
 3. It prints a **PC address** and a **pairing code**. Enter both in the app's ⚙ settings.
 4. Swipe to the PC page. Your buttons appear there. The phone and PC must be on the same Wi-Fi.
 
