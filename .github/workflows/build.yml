@@ -61,7 +61,9 @@ jobs:
       - name: Render every screen (Robolectric, no emulator needed)
         run: |
           chmod +x gradlew
-          ./gradlew testDebugUnitTest --tests "com.deskbuddy.app.ScreenshotTest" --stacktrace --info 2>&1 | tail -150 > render-log.txt || true
+          ./gradlew testDebugUnitTest --tests "com.deskbuddy.app.ScreenshotTest" > full-log.txt 2>&1 || true
+          grep -E "^e: |FAILED|Exception|Caused by" full-log.txt | head -60 > render-log.txt || true
+          tail -60 full-log.txt >> render-log.txt
           mkdir -p shots
           cp app/build/screenshots/*.png shots/ 2>/dev/null || true
           cp render-log.txt shots/
