@@ -84,11 +84,6 @@ class PetView(ctx: Context) : View(ctx) {
     private val rect = RectF()
     private val path = Path()
 
-    init {
-        // own layer, so the "determined" eyelids can cut into the eyes without punching through the background
-        setLayerType(LAYER_TYPE_HARDWARE, null)
-    }
-
     private fun now() = System.currentTimeMillis()
     private fun rnd(a: Float, b: Float) = a + Random.nextFloat() * (b - a)
 
@@ -180,6 +175,8 @@ class PetView(ctx: Context) : View(ctx) {
         val lx = cx - gap / 2f - eyeW / 2f
         val rx = cx + gap / 2f + eyeW / 2f
 
+        // separate layer, so the "determined" eyelids cut into the eyes, not the background
+        val layer = c.saveLayer(0f, 0f, w, h, null)
         when (mood) {
             Mood.HAPPY -> {
                 happyEye(c, lx, cy, eyeW)
@@ -219,6 +216,8 @@ class PetView(ctx: Context) : View(ctx) {
                 eye(c, rx, cy, eyeW, eyeH * open)
             }
         }
+
+        c.restoreToCount(layer)
 
         // Floating hearts from taps
         hearts.removeAll { t - it.t0 > 1500L }
