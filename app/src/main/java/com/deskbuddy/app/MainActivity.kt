@@ -310,7 +310,7 @@ class MainActivity : Activity() {
         val clock = Panel(this).apply { if (!portrait) setPadding(dp(10), dp(6), dp(10), dp(6)) }
         val clockCol = vbox(Gravity.CENTER)
         val timeRow = hbox(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
-        clockTime = cText(if (portrait) 72f else 50f, TEXT, numbers = true, weight = 600)
+        clockTime = cText(if (portrait) 72f else 46f, TEXT, numbers = true, weight = 600)
         clockAmPm = cText(16f, DIM, numbers = true, weight = 600).apply { setPadding(dp(6), 0, 0, dp(8)) }
         timeRow.addView(clockTime)
         timeRow.addView(clockAmPm)
@@ -332,7 +332,7 @@ class MainActivity : Activity() {
         clock.addView(clockCol, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
 
         // media
-        val mediaPanel = Panel(this)
+        val mediaPanel = Panel(this).apply { if (!portrait) setPadding(dp(12), dp(10), dp(12), dp(6)) }
         val mCol = vbox()
         val top = hbox(Gravity.CENTER_VERTICAL)
         art = ImageView(this).apply {
@@ -345,7 +345,7 @@ class MainActivity : Activity() {
             }
             clipToOutline = true
         }
-        val artSize = if (portrait) 72 else 60
+        val artSize = if (portrait) 72 else 52
         top.addView(art, lp(dp(artSize), dp(artSize)))
         val meta = vbox()
         meta.addView(SectionLabel(this, "Now playing"), lp(MATCH_PARENT, WRAP_CONTENT))
@@ -370,7 +370,7 @@ class MainActivity : Activity() {
         progRow.addView(elapsed)
         progRow.addView(progress, lp(0, dp(10), 1f, l = 10, r = 10))
         progRow.addView(total)
-        mCol.addView(progRow, lp(MATCH_PARENT, WRAP_CONTENT, t = 10))
+        mCol.addView(progRow, lp(MATCH_PARENT, WRAP_CONTENT, t = if (portrait) 10 else 6))
 
         val controls = hbox(Gravity.CENTER_VERTICAL)
         val volDown = IconButton(this, Glyph.MINUS).apply { tint = DIM }
@@ -387,12 +387,12 @@ class MainActivity : Activity() {
         }
         next.setOnClickListener { pcAction("next") }
         volUp.setOnClickListener { pcAction("volup") }
-        controls.addView(volDown, lp(0, dp(46), 1f))
-        controls.addView(prev, lp(0, dp(46), 1f))
-        controls.addView(playBtn, lp(dp(60), dp(46)))
-        controls.addView(next, lp(0, dp(46), 1f))
-        controls.addView(volUp, lp(0, dp(46), 1f))
-        mCol.addView(controls, lp(MATCH_PARENT, WRAP_CONTENT, t = 8))
+        controls.addView(volDown, lp(0, dp(if (portrait) 46 else 42), 1f))
+        controls.addView(prev, lp(0, dp(if (portrait) 46 else 42), 1f))
+        controls.addView(playBtn, lp(dp(60), dp(if (portrait) 46 else 42)))
+        controls.addView(next, lp(0, dp(if (portrait) 46 else 42), 1f))
+        controls.addView(volUp, lp(0, dp(if (portrait) 46 else 42), 1f))
+        mCol.addView(controls, lp(MATCH_PARENT, WRAP_CONTENT, t = if (portrait) 8 else 2))
         mediaPanel.addView(mCol, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER_VERTICAL))
 
         return if (portrait) {
@@ -409,7 +409,7 @@ class MainActivity : Activity() {
             h.addView(cpuPanel, lp(0, MATCH_PARENT, 1f, r = 8))
             val center = vbox()
             center.addView(clock, lp(MATCH_PARENT, 0, 1f, b = 8))
-            center.addView(mediaPanel, lp(MATCH_PARENT, 0, 0.95f))
+            center.addView(mediaPanel, lp(MATCH_PARENT, WRAP_CONTENT))
             h.addView(center, lp(0, MATCH_PARENT, 1.25f, r = 8))
             h.addView(gpuPanel, lp(0, MATCH_PARENT, 1f))
             h
