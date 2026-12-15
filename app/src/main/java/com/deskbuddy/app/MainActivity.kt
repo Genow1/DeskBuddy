@@ -307,11 +307,11 @@ class MainActivity : Activity() {
         val gpuPanel = Panel(this).apply { addView(gpuGauge) }
 
         // clock
-        val clock = Panel(this)
+        val clock = Panel(this).apply { if (!portrait) setPadding(dp(10), dp(6), dp(10), dp(6)) }
         val clockCol = vbox(Gravity.CENTER)
         val timeRow = hbox(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
-        clockTime = cText(if (portrait) 72f else 54f, TEXT, numbers = true, weight = 600)
-        clockAmPm = cText(16f, DIM, numbers = true, weight = 600).apply { setPadding(dp(6), 0, 0, dp(10)) }
+        clockTime = cText(if (portrait) 72f else 50f, TEXT, numbers = true, weight = 600)
+        clockAmPm = cText(16f, DIM, numbers = true, weight = 600).apply { setPadding(dp(6), 0, 0, dp(8)) }
         timeRow.addView(clockTime)
         timeRow.addView(clockAmPm)
         clockDate = cText(13f, DIM, weight = 600, spacing = 0.14f).apply { gravity = Gravity.CENTER }
@@ -327,7 +327,7 @@ class MainActivity : Activity() {
         }
         clockCol.addView(timeRow, lp(WRAP_CONTENT, WRAP_CONTENT))
         clockCol.addView(clockDate, lp(MATCH_PARENT, WRAP_CONTENT, t = 4))
-        clockCol.addView(weatherLine, lp(MATCH_PARENT, WRAP_CONTENT, t = 8))
+        clockCol.addView(weatherLine, lp(MATCH_PARENT, WRAP_CONTENT, t = if (portrait) 8 else 5))
         clockCol.addView(nextEvent, lp(MATCH_PARENT, WRAP_CONTENT, t = 4))
         clock.addView(clockCol, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
 
@@ -409,7 +409,7 @@ class MainActivity : Activity() {
             h.addView(cpuPanel, lp(0, MATCH_PARENT, 1f, r = 8))
             val center = vbox()
             center.addView(clock, lp(MATCH_PARENT, 0, 1f, b = 8))
-            center.addView(mediaPanel, lp(MATCH_PARENT, 0, 1.1f))
+            center.addView(mediaPanel, lp(MATCH_PARENT, 0, 0.95f))
             h.addView(center, lp(0, MATCH_PARENT, 1.25f, r = 8))
             h.addView(gpuPanel, lp(0, MATCH_PARENT, 1f))
             h
@@ -443,9 +443,10 @@ class MainActivity : Activity() {
             text = label.uppercase()
             gravity = Gravity.CENTER
         })
-        val v = cText(20f, TEXT, numbers = true, weight = 600).apply {
+        val v = cText(if (portrait) 17f else 20f, TEXT, numbers = true, weight = 600).apply {
             text = "--"
             gravity = Gravity.CENTER
+            maxLines = 1
         }
         c.addView(v, lp(WRAP_CONTENT, WRAP_CONTENT, t = 3))
         return Pair(c, v)
@@ -675,7 +676,7 @@ class MainActivity : Activity() {
 
             diskVal.text = "${s.disk.roundToInt()}%"
             vramVal.text = when {
-                g?.vramUsed != null && g.vramTotal != null -> "${gb(g.vramUsed)} / ${gb(g.vramTotal)} GB"
+                g?.vramUsed != null && g.vramTotal != null -> "${gb(g.vramUsed)}/${g.vramTotal.roundToInt()} GB"
                 g?.vramUsed != null -> "${gb(g.vramUsed)} GB"
                 else -> "--"
             }

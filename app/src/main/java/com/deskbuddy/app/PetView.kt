@@ -54,10 +54,6 @@ class PetView(ctx: Context) : View(ctx) {
         color = BLUE
         setShadowLayer(14f * d, 0f, 0f, GLOW)
     }
-    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.BLACK
-        xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.CLEAR)
-    }
     private val shinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; alpha = 170 }
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = BLUE
@@ -175,8 +171,6 @@ class PetView(ctx: Context) : View(ctx) {
         val lx = cx - gap / 2f - eyeW / 2f
         val rx = cx + gap / 2f + eyeW / 2f
 
-        // separate layer, so the "determined" eyelids cut into the eyes, not the background
-        val layer = c.saveLayer(0f, 0f, w, h, null)
         when (mood) {
             Mood.HAPPY -> {
                 happyEye(c, lx, cy, eyeW)
@@ -197,10 +191,8 @@ class PetView(ctx: Context) : View(ctx) {
                 }
             }
             Mood.FOCUS -> {
-                eye(c, lx, cy, eyeW, eyeH * 0.75f * open)
-                eye(c, rx, cy, eyeW, eyeH * 0.75f * open)
-                brow(c, lx, cy, eyeW, eyeH * 0.75f, innerRight = true)
-                brow(c, rx, cy, eyeW, eyeH * 0.75f, innerRight = false)
+                focusEye(c, lx, cy, eyeW, eyeH * 0.75f * open, innerRight = true)
+                focusEye(c, rx, cy, eyeW, eyeH * 0.75f * open, innerRight = false)
             }
             Mood.SURPRISED -> {
                 val s = eyeW * 1.1f
@@ -216,8 +208,6 @@ class PetView(ctx: Context) : View(ctx) {
                 eye(c, rx, cy, eyeW, eyeH * open)
             }
         }
-
-        c.restoreToCount(layer)
 
         // Floating hearts from taps
         hearts.removeAll { t - it.t0 > 1500L }
@@ -259,21 +249,27 @@ class PetView(ctx: Context) : View(ctx) {
         c.drawPath(path, stroke)
     }
 
-    /** Slanted "determined" eyelid cut out of the top inner corner. */
-    private fun brow(c: Canvas, x: Float, y: Float, ew: Float, eh: Float, innerRight: Boolean) {
-        val top = y - eh / 2f - 4f
-        val l = x - ew / 2f - 4f
-        val r = x + ew / 2f + 4f
+    private val lid = Path()
+
+    /** Eye with a slanted "determined" lid on the inner top corner; the glow follows the shape. */
+    private fun focusEye(c: Canvas, x: Float, y: Float, ew: Float, eh: Float, innerRight: Boolean) {
+        rect.set(x - ew / 2f, y - eh / 2f, x + ew / 2f, y + eh / 2f)
+        val r = min(ew, eh) * 0.32f
         path.reset()
-        path.moveTo(l, top)
-        path.lineTo(r, top)
+        path.addRoundRect(rect, r, r, Path.Direction.CW)
+        val top = y - eh / 2f - 2f
+        val l = x - ew / 2f - 2f
+        val rr = x + ew / 2f + 2f
+        lid.reset()
+        lid.moveTo(l, top)
+        lid.lineTo(rr, top)
         if (innerRight) {
-            path.lineTo(r, top + eh * 0.42f)
+            lid.lineTo(rr, top + eh * 0.42f)
         } else {
-            path.lineTo(r, top)
-            path.lineTo(l, top + eh * 0.42f)
+            lid.lineTo(l, top + eh * 0.42f)
         }
-        path.close()
-        c.drawPath(path, bgPaint)
+        lid.close()
+        path.op(lid, Path.Op.DIFFERENCE)
+        c.drawPath(path, eyePaint)
     }
 }
