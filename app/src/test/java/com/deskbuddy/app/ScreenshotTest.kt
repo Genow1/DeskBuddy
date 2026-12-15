@@ -18,7 +18,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.time.Duration
 
-/** Renders every screen in demo mode to build/screenshots/*.png (sized like a Galaxy A42: 1600x720). */
+/** Renders every screen in demo mode as PNG files in build/screenshots (sized like a Galaxy A42: 1600x720). */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34])
