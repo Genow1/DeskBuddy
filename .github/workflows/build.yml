@@ -67,10 +67,14 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: mv app-debug.apk DeskBuddy.apk && bash .github/scripts/screens.sh
 
-      - name: Publish screenshots
+      - name: Save screenshots to the "screenshots" branch
         run: |
-          gh release delete screenshots --yes --cleanup-tag || true
-          gh release create screenshots shots/*.png --title "Desk Buddy screenshots" --notes "Demo-mode screenshots from the emulator." --prerelease
+          cd shots
+          git init -q
+          git checkout -q -b screenshots
+          git add .
+          git -c user.name="Desk Buddy CI" -c user.email="ci@users.noreply.github.com" commit -qm "Screenshots for ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" screenshots
         env:
           GH_TOKEN: ${{ github.token }}
 
