@@ -196,6 +196,19 @@ def lan_ip():
         s.close()
 
 
+def all_ips():
+    ips = set()
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ips.add(info[4][0])
+    except OSError:
+        pass
+    ips.add(lan_ip())
+    ips.discard("127.0.0.1")
+    # Home Wi-Fi addresses first; 172.x is usually a virtual adapter (WSL/Hyper-V)
+    return sorted(ips, key=lambda ip: (not ip.startswith("192.168."), ip.startswith("172."), ip))
+
+
 def main():
     cfg = load_config()
     server = None
@@ -212,8 +225,13 @@ def main():
     port = server.server_address[1]
     print("Desk Buddy helper is running.\n")
     print("In the app, tap the gear and enter:")
-    print(f"    PC address:   {lan_ip()}:{port}")
+    ips = all_ips() or ["127.0.0.1"]
+    print(f"    PC address:   {ips[0]}:{port}")
     print(f"    Pairing code: {cfg['pair_code']}\n")
+    if len(ips) > 1:
+        print("    (If that doesn't connect, try: " + ", ".join(f"{ip}:{port}" for ip in ips[1:]) + ")")
+    print(f"\nTest it: on the phone, open Chrome and go to http://{ips[0]}:{port}/buttons")
+    print("If you see 'wrong pairing code', the connection works.\n")
     print(f"Edit buttons in: {CONFIG}")
     if SYSTEM == "Windows":
         print("If Windows Firewall asks, allow Python on Private networks.")
