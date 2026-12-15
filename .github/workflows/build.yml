@@ -62,7 +62,10 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew testDebugUnitTest --tests "com.deskbuddy.app.ScreenshotTest" > full-log.txt 2>&1 || true
-          grep -E "^e: |FAILED|Exception|Caused by" full-log.txt | head -60 > render-log.txt || true
+          grep -A25 "What went wrong" full-log.txt > render-log.txt || true
+          grep -E "^e: |FAILED|Exception|Caused by" full-log.txt | head -60 >> render-log.txt || true
+          find app/build -name "*.xml" -path "*test-results*" -exec cat {} + > test-xml.txt 2>/dev/null || true
+          head -c 20000 test-xml.txt >> render-log.txt || true
           tail -60 full-log.txt >> render-log.txt
           mkdir -p shots
           cp app/build/screenshots/*.png shots/ 2>/dev/null || true
