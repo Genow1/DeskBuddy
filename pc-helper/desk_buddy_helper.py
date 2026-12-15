@@ -31,6 +31,8 @@ except ImportError:
     sys.exit(1)
 
 PORT = 8765
+# Windows sometimes reserves port ranges (Hyper-V, WSL, Docker); these are tried in order.
+FALLBACK_PORTS = [8765, 5123, 9321, 18765, 28765, 47123]
 CONFIG = Path(__file__).resolve().parent / "desk_buddy_buttons.json"
 SYSTEM = platform.system()  # "Windows", "Darwin" (Mac) or "Linux"
 kb = Controller()
@@ -196,10 +198,21 @@ def lan_ip():
 
 def main():
     cfg = load_config()
-    server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    server = None
+    for port in FALLBACK_PORTS:
+        try:
+            server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+            break
+        except OSError:
+            print(f"Port {port} is blocked or busy on this PC, trying another...")
+    if server is None:
+        print("Couldn't open any port. Restart the PC and try again.")
+        input("Press Enter to close.")
+        return
+    port = server.server_address[1]
     print("Desk Buddy helper is running.\n")
     print("In the app, tap the gear and enter:")
-    print(f"    PC address:   {lan_ip()}:{PORT}")
+    print(f"    PC address:   {lan_ip()}:{port}")
     print(f"    Pairing code: {cfg['pair_code']}\n")
     print(f"Edit buttons in: {CONFIG}")
     if SYSTEM == "Windows":
