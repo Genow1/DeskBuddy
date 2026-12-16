@@ -6,7 +6,6 @@ An Android app that turns an old phone (made for a Galaxy A42 5G) into a desk co
 2. **Dashboard**: a big clock, today's weather and your next calendar events.
 3. **Pomodoro**: a focus/break timer with a progress ring and a chime. The pet reacts to it.
 4. **PC control**: buttons that control your computer (media keys, shortcuts, apps, websites).
-5. **Screen**: your PC's second monitor, live, with touch control.
 
 Tap the ⚙ gear (top right) for settings.
 
@@ -67,26 +66,6 @@ Edit `desk_buddy_buttons.json` (it's created next to the script the first time i
 Key names: `ctrl`, `shift`, `alt`, `win`/`cmd`, `enter`, `esc`, `tab`, `space`, `up`/`down`/`left`/`right`, `f1`–`f12`, single letters, and media keys (`media_play_pause`, `media_next`, `media_previous`, `media_volume_up`, `media_volume_down`, `media_volume_mute`).
 
 To start the helper automatically on Windows, put a shortcut to `start_helper.bat` in the Startup folder (press Win+R and type `shell:startup`).
-
-## 4. Second monitor (SCREEN tab)
-
-Desk Buddy can be a real extra monitor for your PC: Windows extends the desktop onto it, and you can drag windows there.
-
-**One-time setup on the PC:** install the free Virtual Display Driver, which adds a virtual monitor to Windows. Open PowerShell and run:
-
-```
-winget install --id=VirtualDrivers.Virtual-Display-Driver -e
-```
-
-(or download it from https://github.com/VirtualDrivers/Virtual-Display-Driver/releases). A new display appears in **Settings > System > Display**. Make sure it says **Extend these displays**, and drag it to the side of your main monitor where the phone sits. For a sharp picture, set its resolution to match the phone's shape, for example 1600 x 720.
-
-**Using it:** open the **SCREEN** tab (or tap **Second monitor** on the PC tab). DeskBuddyHelper.exe finds the virtual monitor and streams it to the phone.
-- Tap = click, drag = click and drag, long press = right-click, two-finger drag = scroll.
-- The corner button switches to full screen (Back or the same button exits).
-- With no virtual monitor installed, it shows your main screen instead (a mirror).
-- It only streams while the SCREEN tab is open, to save battery and Wi-Fi.
-
-Good for chat, music, stats and browsing. It isn't meant for games or smooth video.
 
 ## Tips for an always-on desk phone
 - Turn on **Protect battery** (Settings > Battery > More battery settings). It caps charging at 85%, so an always-plugged-in battery doesn't swell.

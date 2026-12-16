@@ -102,11 +102,6 @@ class Prefs(ctx: Context) {
         get() = p.getBoolean("nightDim", true)
         set(v) = p.edit().putBoolean("nightDim", v).apply()
 
-    /** Which PC monitor the SCREEN tab shows; -1 = automatic (the virtual monitor). */
-    var screenMonitor: Int
-        get() = p.getInt("screenMonitor", -1)
-        set(v) = p.edit().putInt("screenMonitor", v).apply()
-
     var lastPage: Int
         get() = p.getInt("page", 0)
         set(v) = p.edit().putInt("page", v).apply()

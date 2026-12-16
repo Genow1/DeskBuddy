@@ -201,27 +201,6 @@ object PcClient {
         request(prefs, q, "POST")
     }
 
-    data class Monitor(val index: Int, val name: String, val w: Int, val h: Int,
-                       val primary: Boolean, val virtual: Boolean)
-    data class ScreenInfo(val ok: Boolean, val monitors: List<Monitor>, val autoIndex: Int?)
-
-    fun screenInfo(prefs: Prefs): ScreenInfo {
-        val j = JSONObject(String(request(prefs, "/screen/info", "GET")))
-        val arr = j.optJSONArray("monitors")
-        val mons = if (arr == null) emptyList() else (0 until arr.length()).map {
-            val o = arr.getJSONObject(it)
-            Monitor(o.optInt("index", it), o.optString("name", "Monitor ${it + 1}"), o.optInt("w"), o.optInt("h"),
-                o.optBoolean("primary"), o.optBoolean("virtual"))
-        }
-        val sel = if (j.has("selected") && !j.isNull("selected")) j.optInt("selected") else null
-        return ScreenInfo(j.optBoolean("ok", false), mons, sel)
-    }
-
-    fun screenInput(prefs: Prefs, type: String, x: Float, y: Float, dy: Float) {
-        request(prefs, String.format(java.util.Locale.US, "/screen/input?t=%s&x=%.4f&y=%.4f&dy=%.0f&monitor=%d",
-            type, x, y, dy, prefs.screenMonitor), "POST")
-    }
-
     fun buttons(prefs: Prefs): List<Btn> {
         val a = JSONObject(String(request(prefs, "/buttons", "GET"))).getJSONArray("buttons")
         return (0 until a.length()).map {

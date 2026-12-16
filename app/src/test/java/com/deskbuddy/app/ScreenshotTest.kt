@@ -23,7 +23,7 @@ import java.time.Duration
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34])
 class ScreenshotTest {
-    private val names = listOf("pet", "home", "mixer", "stats", "focus", "pc", "screen")
+    private val names = listOf("pet", "home", "mixer", "stats", "focus", "pc")
 
     private fun shoot(qualifiers: String, prefix: String, wPx: Int, hPx: Int) {
         RuntimeEnvironment.setQualifiers(qualifiers)

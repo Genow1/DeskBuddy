@@ -58,8 +58,7 @@ class MainActivity : Activity() {
         const val STATS = 3
         const val FOCUS = 4
         const val PC = 5
-        const val SCREEN = 6
-        val TABS = listOf("PET", "HOME", "MIXER", "STATS", "FOCUS", "PC", "SCREEN")
+        val TABS = listOf("PET", "HOME", "MIXER", "STATS", "FOCUS", "PC")
     }
 
     private lateinit var prefs: Prefs
@@ -121,19 +120,6 @@ class MainActivity : Activity() {
     private lateinit var pcGrid: LinearLayout
     private lateinit var pcStatus: TextView
 
-    // second monitor
-    private lateinit var screenView: ScreenView
-    private lateinit var screenStatus: TextView
-    private lateinit var screenFull: IconButton
-    private lateinit var screenChip: TextView
-    private lateinit var screenWarn: TextView
-    private lateinit var screenPicker: LinearLayout
-    private var screenInfo: PcClient.ScreenInfo? = null
-    private var screenStream: ScreenStream? = null
-    private lateinit var screenInput: ScreenInput
-    private var fullScreen = false
-    private var resumed = false
-
     private lateinit var gestures: GestureDetector
     private var swipeBlocked = false
     private val handler = Handler(Looper.getMainLooper())
@@ -181,8 +167,7 @@ class MainActivity : Activity() {
         setContentView(root)
 
         pet = PetView(this)
-        screenInput = ScreenInput(prefs)
-        pages = listOf(pet, buildHome(), buildMixer(), buildStats(), buildFocus(), buildPc(), buildScreen())
+        pages = listOf(pet, buildHome(), buildMixer(), buildStats(), buildFocus(), buildPc())
         for (p in pages) {
             p.visibility = View.GONE
             container.addView(p, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -234,8 +219,6 @@ class MainActivity : Activity() {
         handler.post(ticker)
         pollTask?.cancel(false)
         if (!demo) pollTask = poller.scheduleWithFixedDelay({ poll() }, 0L, 1L, TimeUnit.SECONDS)
-        resumed = true
-        updateScreenStream()
     }
 
     override fun onPause() {
@@ -243,16 +226,12 @@ class MainActivity : Activity() {
         handler.removeCallbacks(ticker)
         pollTask?.cancel(false)
         pet.active = false
-        resumed = false
-        updateScreenStream()
     }
 
     override fun onDestroy() {
         super.onDestroy()
         poller.shutdownNow()
         io.shutdown()
-        screenStream?.stop()
-        screenInput.shutdown()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -273,11 +252,6 @@ class MainActivity : Activity() {
 
     /** Faders and a scrollable mixer row need horizontal/vertical drags for themselves. */
     private fun touchBlocksSwipe(ev: MotionEvent): Boolean {
-        if (page == SCREEN) {
-            // every drag on the monitor is a mouse drag; only the tab bar can change pages here
-            val r = Rect()
-            return !(tabBar.getGlobalVisibleRect(r) && r.contains(ev.rawX.toInt(), ev.rawY.toInt()))
-        }
         if (page != MIXER) return false
         val r = Rect()
         val x = ev.rawX.toInt()
@@ -568,8 +542,7 @@ class MainActivity : Activity() {
         val c = vbox()
         val head = hbox(Gravity.CENTER_VERTICAL)
         head.addView(SectionLabel(this, "PC control"), lp(0, WRAP_CONTENT, 1f))
-        head.addView(cockpitButton("Reload") { loadPcButtons() }, lp(WRAP_CONTENT, dp(38), r = 8))
-        head.addView(cockpitButton("Second monitor", hero = true) { showPage(SCREEN, true) }, lp(WRAP_CONTENT, dp(38)))
+        head.addView(cockpitButton("Reload") { loadPcButtons() }, lp(WRAP_CONTENT, dp(38)))
         c.addView(head, lp(MATCH_PARENT, WRAP_CONTENT))
         pcStatus = cText(13f, DIM, weight = 500)
         c.addView(pcStatus, lp(MATCH_PARENT, WRAP_CONTENT, t = 6))
@@ -583,170 +556,6 @@ class MainActivity : Activity() {
         val wrap = pagePad(FrameLayout(this))
         wrap.addView(panel, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         return wrap
-    }
-
-    private fun buildScreen(): View {
-        val box = FrameLayout(this)
-        screenView = ScreenView(this).apply {
-            onInput = { t, x, y, dy -> if (!demo) screenInput.send(t, x, y, dy) }
-        }
-        box.addView(screenView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        screenStatus = cText(15f, DIM, weight = 500).apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(40), 0, dp(40), 0)
-        }
-        box.addView(screenStatus, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        screenFull = IconButton(this, Glyph.EXPAND).apply {
-            tint = DIM
-            alpha = 0.8f
-            setOnClickListener { setFullScreen(!fullScreen) }
-        }
-        box.addView(screenFull, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP or Gravity.END))
-
-        // which monitor is showing; tap to choose another
-        screenChip = cockpitButton("Monitor") { togglePicker() }.apply {
-            textSize = 11f
-            setPadding(dp(10), dp(4), dp(10), dp(4))
-            alpha = 0.85f
-        }
-        box.addView(screenChip, FrameLayout.LayoutParams(WRAP_CONTENT, dp(32), Gravity.TOP or Gravity.START).apply {
-            setMargins(dp(6), dp(6), 0, 0)
-        })
-
-        // shown when the PC has no virtual monitor, so you know it's a mirror
-        screenWarn = cText(13f, TEXT, weight = 500).apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(14), dp(8), dp(14), dp(8))
-            background = android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = dpf(6f)
-                setColor(android.graphics.Color.argb(225, 40, 10, 14))
-                setStroke(dp(1).coerceAtLeast(1), RED)
-            }
-            visibility = View.GONE
-        }
-        box.addView(screenWarn, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-            bottomMargin = dp(10)
-        })
-
-        val pickerPanel = Panel(this)
-        screenPicker = vbox()
-        pickerPanel.addView(screenPicker, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        pickerPanel.visibility = View.GONE
-        box.addView(pickerPanel, FrameLayout.LayoutParams(dp(300), WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
-            setMargins(dp(6), dp(44), 0, 0)
-        })
-        box.setPadding(dp(4), dp(4), dp(4), dp(4))
-        return box
-    }
-
-    /** Streams only while the SCREEN tab is showing and the app is open, to save Wi-Fi and battery. */
-    private fun updateScreenStream() {
-        if (demo || !::screenView.isInitialized) return
-        val want = resumed && page == SCREEN
-        if (want && screenStream == null) {
-            val w = maxOf(resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels)
-            screenStream = ScreenStream(prefs, w,
-                onFrame = { bmp -> runOnUiThread { screenView.frame = bmp } },
-                onStatus = { msg ->
-                    runOnUiThread {
-                        screenStatus.text = msg ?: ""
-                        screenStatus.visibility = if (msg == null) View.GONE else View.VISIBLE
-                        if (msg != null) screenView.frame = null
-                    }
-                }).also { it.start() }
-            refreshScreenInfo()
-        } else if (!want && screenStream != null) {
-            screenStream?.stop()
-            screenStream = null
-        }
-    }
-
-    private fun monitorLabel(m: PcClient.Monitor): String =
-        "${m.name} · ${m.w}×${m.h}" + when {
-            m.virtual -> " · virtual"
-            m.primary -> " · main"
-            else -> ""
-        }
-
-    /** Asks the helper which monitors exist, then updates the chip, warning and picker. */
-    private fun refreshScreenInfo() {
-        if (demo || prefs.pcAddress.isBlank()) return
-        io.execute {
-            val info = try {
-                PcClient.screenInfo(prefs)
-            } catch (e: Exception) {
-                null
-            }
-            runOnUiThread { applyScreenInfo(info) }
-        }
-    }
-
-    private fun applyScreenInfo(info: PcClient.ScreenInfo?) {
-        screenInfo = info
-        if (info == null || info.monitors.isEmpty()) {
-            screenChip.text = "MONITOR"
-            screenWarn.visibility = View.GONE
-            return
-        }
-        val chosen = info.monitors.getOrNull(prefs.screenMonitor)
-            ?: info.monitors.getOrNull(info.autoIndex ?: 0) ?: info.monitors[0]
-        screenChip.text = ((if (prefs.screenMonitor < 0) "AUTO · " else "") + monitorLabel(chosen)).uppercase()
-        val hasVirtual = info.monitors.any { it.virtual }
-        screenWarn.text = when {
-            !hasVirtual ->
-                "No virtual monitor found, so this mirrors your ${chosen.name}. Install the Virtual Display Driver on the PC to get an extra screen (setup guide, step 4)."
-            !chosen.virtual ->
-                "This is a mirror of a real monitor. Tap the monitor name to pick the virtual one."
-            else -> ""
-        }
-        screenWarn.visibility = if (screenWarn.text.isEmpty()) View.GONE else View.VISIBLE
-        buildPicker(info)
-    }
-
-    private fun buildPicker(info: PcClient.ScreenInfo) {
-        screenPicker.removeAllViews()
-        screenPicker.addView(SectionLabel(this, "Show monitor"), lp(MATCH_PARENT, WRAP_CONTENT, b = 6))
-        val autoName = info.monitors.getOrNull(info.autoIndex ?: -1)?.name ?: "best match"
-        screenPicker.addView(cockpitButton("Auto ($autoName)", hero = prefs.screenMonitor < 0) {
-            chooseMonitor(-1)
-        }, lp(MATCH_PARENT, dp(40), b = 6))
-        for (m in info.monitors) {
-            screenPicker.addView(cockpitButton(monitorLabel(m), hero = prefs.screenMonitor == m.index) {
-                chooseMonitor(m.index)
-            }, lp(MATCH_PARENT, dp(40), b = 6))
-        }
-    }
-
-    private fun togglePicker() {
-        val panel = screenPicker.parent as View
-        if (panel.visibility == View.VISIBLE) {
-            panel.visibility = View.GONE
-        } else {
-            refreshScreenInfo()
-            panel.visibility = View.VISIBLE
-        }
-    }
-
-    private fun chooseMonitor(index: Int) {
-        prefs.screenMonitor = index
-        (screenPicker.parent as View).visibility = View.GONE
-        screenStream?.stop()
-        screenStream = null
-        screenView.frame = null
-        updateScreenStream()
-        screenInfo?.let { applyScreenInfo(it) }
-    }
-
-    private fun setFullScreen(on: Boolean) {
-        fullScreen = on
-        topBar.visibility = if (on) View.GONE else View.VISIBLE
-        tabBar.visibility = if (on) View.GONE else View.VISIBLE
-        screenFull.glyph = if (on) Glyph.COLLAPSE else Glyph.EXPAND
-        screenFull.alpha = if (on) 0.45f else 0.8f
-    }
-
-    override fun onBackPressed() {
-        if (fullScreen) setFullScreen(false) else super.onBackPressed()
     }
 
     // ------------------------------------------------------------------ paging
@@ -776,8 +585,6 @@ class MainActivity : Activity() {
         tabBar.active = n
         pet.active = n == PET
         if (n == PC && !demo) loadPcButtons()
-        if (n != SCREEN && fullScreen) setFullScreen(false)
-        updateScreenStream()
     }
 
     // ------------------------------------------------------------------ PC data
@@ -1090,7 +897,7 @@ class MainActivity : Activity() {
         }
     }
 
-    // ------------------------------------------------------------------ PC buttons + spacedesk
+    // ------------------------------------------------------------------ PC buttons
 
     private fun loadPcButtons() {
         pcStatus.text = "Connecting to your PC…"
@@ -1174,12 +981,6 @@ class MainActivity : Activity() {
             "Show desktop", "Task view", "Screenshot", "Lock PC", "Calculator", "YouTube")
             .mapIndexed { i, l -> PcClient.Btn(i.toString(), l) })
         pcStatus.text = "Connected. Edit desk_buddy_buttons.json on the PC to change these."
-        screenView.frame = demoDesktop(1600, 720)
-        screenStatus.visibility = View.GONE
-        applyScreenInfo(PcClient.ScreenInfo(true, listOf(
-            PcClient.Monitor(0, "Main display", 2560, 1440, true, false),
-            PcClient.Monitor(1, "Side display", 1920, 1080, false, false),
-            PcClient.Monitor(2, "Virtual Display", 1600, 720, false, true)), 2))
     }
 
     // ------------------------------------------------------------------ misc

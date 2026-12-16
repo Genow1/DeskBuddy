@@ -79,7 +79,6 @@ jobs:
             --hidden-import pynput.keyboard._win32 `
             --hidden-import pynput.mouse._win32 `
             --hidden-import pynvml `
-            --collect-submodules mss `
             pc-helper/desk_buddy_helper.py
 
       - name: Self-test the .exe
@@ -91,7 +90,7 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "Self-test failed (exit $($p.ExitCode))" }
           $j = Get-Content "$dir\selftest.json" | ConvertFrom-Json
           $j.features | Format-List
-          if (-not $j.features.stats -or -not $j.features.mixer -or -not $j.features.media -or -not $j.features.screen) { throw "A feature is missing from the .exe" }
+          if (-not $j.features.stats -or -not $j.features.mixer -or -not $j.features.media) { throw "A feature is missing from the .exe" }
 
       - name: Attach the .exe to the latest release
         if: github.ref == 'refs/heads/main'
