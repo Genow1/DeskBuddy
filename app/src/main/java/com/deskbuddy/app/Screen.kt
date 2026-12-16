@@ -70,7 +70,7 @@ class ScreenStream(
             }
             onStatus("Connecting to your PC…")
             try {
-                val c = URL(baseUrl() + "/screen/stream?w=$width&q=70&fps=25").openConnection() as HttpURLConnection
+                val c = URL(baseUrl() + "/screen/stream?w=$width&q=70&fps=25&monitor=${prefs.screenMonitor}").openConnection() as HttpURLConnection
                 conn = c
                 c.connectTimeout = 3000
                 c.readTimeout = 8000

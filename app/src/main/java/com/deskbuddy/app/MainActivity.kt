@@ -125,6 +125,10 @@ class MainActivity : Activity() {
     private lateinit var screenView: ScreenView
     private lateinit var screenStatus: TextView
     private lateinit var screenFull: IconButton
+    private lateinit var screenChip: TextView
+    private lateinit var screenWarn: TextView
+    private lateinit var screenPicker: LinearLayout
+    private var screenInfo: PcClient.ScreenInfo? = null
     private var screenStream: ScreenStream? = null
     private lateinit var screenInput: ScreenInput
     private var fullScreen = false
@@ -598,6 +602,39 @@ class MainActivity : Activity() {
             setOnClickListener { setFullScreen(!fullScreen) }
         }
         box.addView(screenFull, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP or Gravity.END))
+
+        // which monitor is showing; tap to choose another
+        screenChip = cockpitButton("Monitor") { togglePicker() }.apply {
+            textSize = 11f
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            alpha = 0.85f
+        }
+        box.addView(screenChip, FrameLayout.LayoutParams(WRAP_CONTENT, dp(32), Gravity.TOP or Gravity.START).apply {
+            setMargins(dp(6), dp(6), 0, 0)
+        })
+
+        // shown when the PC has no virtual monitor, so you know it's a mirror
+        screenWarn = cText(13f, TEXT, weight = 500).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dpf(6f)
+                setColor(android.graphics.Color.argb(225, 40, 10, 14))
+                setStroke(dp(1).coerceAtLeast(1), RED)
+            }
+            visibility = View.GONE
+        }
+        box.addView(screenWarn, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            bottomMargin = dp(10)
+        })
+
+        val pickerPanel = Panel(this)
+        screenPicker = vbox()
+        pickerPanel.addView(screenPicker, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        pickerPanel.visibility = View.GONE
+        box.addView(pickerPanel, FrameLayout.LayoutParams(dp(300), WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
+            setMargins(dp(6), dp(44), 0, 0)
+        })
         box.setPadding(dp(4), dp(4), dp(4), dp(4))
         return box
     }
@@ -617,10 +654,87 @@ class MainActivity : Activity() {
                         if (msg != null) screenView.frame = null
                     }
                 }).also { it.start() }
+            refreshScreenInfo()
         } else if (!want && screenStream != null) {
             screenStream?.stop()
             screenStream = null
         }
+    }
+
+    private fun monitorLabel(m: PcClient.Monitor): String =
+        "${m.name} · ${m.w}×${m.h}" + when {
+            m.virtual -> " · virtual"
+            m.primary -> " · main"
+            else -> ""
+        }
+
+    /** Asks the helper which monitors exist, then updates the chip, warning and picker. */
+    private fun refreshScreenInfo() {
+        if (demo || prefs.pcAddress.isBlank()) return
+        io.execute {
+            val info = try {
+                PcClient.screenInfo(prefs)
+            } catch (e: Exception) {
+                null
+            }
+            runOnUiThread { applyScreenInfo(info) }
+        }
+    }
+
+    private fun applyScreenInfo(info: PcClient.ScreenInfo?) {
+        screenInfo = info
+        if (info == null || info.monitors.isEmpty()) {
+            screenChip.text = "MONITOR"
+            screenWarn.visibility = View.GONE
+            return
+        }
+        val chosen = info.monitors.getOrNull(prefs.screenMonitor)
+            ?: info.monitors.getOrNull(info.autoIndex ?: 0) ?: info.monitors[0]
+        screenChip.text = ((if (prefs.screenMonitor < 0) "AUTO · " else "") + monitorLabel(chosen)).uppercase()
+        val hasVirtual = info.monitors.any { it.virtual }
+        screenWarn.text = when {
+            !hasVirtual ->
+                "No virtual monitor found, so this mirrors your ${chosen.name}. Install the Virtual Display Driver on the PC to get an extra screen (setup guide, step 4)."
+            !chosen.virtual ->
+                "This is a mirror of a real monitor. Tap the monitor name to pick the virtual one."
+            else -> ""
+        }
+        screenWarn.visibility = if (screenWarn.text.isEmpty()) View.GONE else View.VISIBLE
+        buildPicker(info)
+    }
+
+    private fun buildPicker(info: PcClient.ScreenInfo) {
+        screenPicker.removeAllViews()
+        screenPicker.addView(SectionLabel(this, "Show monitor"), lp(MATCH_PARENT, WRAP_CONTENT, b = 6))
+        val autoName = info.monitors.getOrNull(info.autoIndex ?: -1)?.name ?: "best match"
+        screenPicker.addView(cockpitButton("Auto ($autoName)", hero = prefs.screenMonitor < 0) {
+            chooseMonitor(-1)
+        }, lp(MATCH_PARENT, dp(40), b = 6))
+        for (m in info.monitors) {
+            screenPicker.addView(cockpitButton(monitorLabel(m), hero = prefs.screenMonitor == m.index) {
+                chooseMonitor(m.index)
+            }, lp(MATCH_PARENT, dp(40), b = 6))
+        }
+    }
+
+    private fun togglePicker() {
+        val panel = screenPicker.parent as View
+        if (panel.visibility == View.VISIBLE) {
+            panel.visibility = View.GONE
+        } else {
+            refreshScreenInfo()
+            panel.visibility = View.VISIBLE
+        }
+    }
+
+    private fun chooseMonitor(index: Int) {
+        prefs.screenMonitor = index
+        (screenPicker.parent as View).visibility = View.GONE
+        screenStream?.stop()
+        screenStream = null
+        screenView.frame = null
+        updateScreenStream()
+        screenInfo?.let { applyScreenInfo(it) }
     }
 
     private fun setFullScreen(on: Boolean) {
@@ -1062,6 +1176,10 @@ class MainActivity : Activity() {
         pcStatus.text = "Connected. Edit desk_buddy_buttons.json on the PC to change these."
         screenView.frame = demoDesktop(1600, 720)
         screenStatus.visibility = View.GONE
+        applyScreenInfo(PcClient.ScreenInfo(true, listOf(
+            PcClient.Monitor(0, "Main display", 2560, 1440, true, false),
+            PcClient.Monitor(1, "Side display", 1920, 1080, false, false),
+            PcClient.Monitor(2, "Virtual Display", 1600, 720, false, true)), 2))
     }
 
     // ------------------------------------------------------------------ misc

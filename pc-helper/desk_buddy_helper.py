@@ -639,7 +639,7 @@ class Media:
 
 # --------------------------------------------------------------------------- second monitor
 
-VIRTUAL_HINTS = ("virtual", "idd", "vdd", "mtt", "parsec", "spacedesk", "usbmmidd", "amyuni")
+VIRTUAL_HINTS = ("virtual", "idd", "vdd", "mtt", "parsec", "spacedesk", "usbmmidd", "amyuni", "linuxfoundation", "sunshine")
 
 
 def set_dpi_aware():
@@ -768,6 +768,7 @@ class Screen:
         handler.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
         handler.send_header("Cache-Control", "no-store")
         handler.send_header("X-Monitor", f'{mon["index"]};{mon["w"]}x{mon["h"]};{int(mon["virtual"])}')
+        handler.send_header("X-Monitor-Name", "".join(ch if 32 <= ord(ch) < 127 else "?" for ch in mon["name"]))
         handler.end_headers()
         log(f'Second monitor: streaming {mon["name"]} ({mon["w"]}x{mon["h"]})')
         area = {"left": mon["x"], "top": mon["y"], "width": mon["w"], "height": mon["h"]}
@@ -1106,6 +1107,12 @@ def main():
     set_dpi_aware()
     global SCREEN
     SCREEN = Screen()
+    try:
+        for m in list_monitors():
+            log(f'Monitor {m["index"]}: {m["name"]} {m["w"]}x{m["h"]} at ({m["x"]},{m["y"]})'
+                f'{" primary" if m["primary"] else ""}{" VIRTUAL" if m["virtual"] else ""}')
+    except Exception as e:
+        log(f"Couldn't list monitors: {e}")
     cfg = load_config()
 
     if not args.selftest and already_running():
