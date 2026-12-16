@@ -201,6 +201,10 @@ object PcClient {
         request(prefs, q, "POST")
     }
 
+    fun screenInput(prefs: Prefs, type: String, x: Float, y: Float, dy: Float) {
+        request(prefs, String.format(java.util.Locale.US, "/screen/input?t=%s&x=%.4f&y=%.4f&dy=%.0f", type, x, y, dy), "POST")
+    }
+
     fun buttons(prefs: Prefs): List<Btn> {
         val a = JSONObject(String(request(prefs, "/buttons", "GET"))).getJSONArray("buttons")
         return (0 until a.length()).map {

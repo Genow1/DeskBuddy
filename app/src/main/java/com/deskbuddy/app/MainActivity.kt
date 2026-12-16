@@ -58,7 +58,8 @@ class MainActivity : Activity() {
         const val STATS = 3
         const val FOCUS = 4
         const val PC = 5
-        val TABS = listOf("PET", "HOME", "MIXER", "STATS", "FOCUS", "PC")
+        const val SCREEN = 6
+        val TABS = listOf("PET", "HOME", "MIXER", "STATS", "FOCUS", "PC", "SCREEN")
     }
 
     private lateinit var prefs: Prefs
@@ -120,6 +121,15 @@ class MainActivity : Activity() {
     private lateinit var pcGrid: LinearLayout
     private lateinit var pcStatus: TextView
 
+    // second monitor
+    private lateinit var screenView: ScreenView
+    private lateinit var screenStatus: TextView
+    private lateinit var screenFull: IconButton
+    private var screenStream: ScreenStream? = null
+    private lateinit var screenInput: ScreenInput
+    private var fullScreen = false
+    private var resumed = false
+
     private lateinit var gestures: GestureDetector
     private var swipeBlocked = false
     private val handler = Handler(Looper.getMainLooper())
@@ -167,7 +177,8 @@ class MainActivity : Activity() {
         setContentView(root)
 
         pet = PetView(this)
-        pages = listOf(pet, buildHome(), buildMixer(), buildStats(), buildFocus(), buildPc())
+        screenInput = ScreenInput(prefs)
+        pages = listOf(pet, buildHome(), buildMixer(), buildStats(), buildFocus(), buildPc(), buildScreen())
         for (p in pages) {
             p.visibility = View.GONE
             container.addView(p, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -219,6 +230,8 @@ class MainActivity : Activity() {
         handler.post(ticker)
         pollTask?.cancel(false)
         if (!demo) pollTask = poller.scheduleWithFixedDelay({ poll() }, 0L, 1L, TimeUnit.SECONDS)
+        resumed = true
+        updateScreenStream()
     }
 
     override fun onPause() {
@@ -226,12 +239,16 @@ class MainActivity : Activity() {
         handler.removeCallbacks(ticker)
         pollTask?.cancel(false)
         pet.active = false
+        resumed = false
+        updateScreenStream()
     }
 
     override fun onDestroy() {
         super.onDestroy()
         poller.shutdownNow()
         io.shutdown()
+        screenStream?.stop()
+        screenInput.shutdown()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -252,6 +269,11 @@ class MainActivity : Activity() {
 
     /** Faders and a scrollable mixer row need horizontal/vertical drags for themselves. */
     private fun touchBlocksSwipe(ev: MotionEvent): Boolean {
+        if (page == SCREEN) {
+            // every drag on the monitor is a mouse drag; only the tab bar can change pages here
+            val r = Rect()
+            return !(tabBar.getGlobalVisibleRect(r) && r.contains(ev.rawX.toInt(), ev.rawY.toInt()))
+        }
         if (page != MIXER) return false
         val r = Rect()
         val x = ev.rawX.toInt()
@@ -543,7 +565,7 @@ class MainActivity : Activity() {
         val head = hbox(Gravity.CENTER_VERTICAL)
         head.addView(SectionLabel(this, "PC control"), lp(0, WRAP_CONTENT, 1f))
         head.addView(cockpitButton("Reload") { loadPcButtons() }, lp(WRAP_CONTENT, dp(38), r = 8))
-        head.addView(cockpitButton("Second monitor", hero = true) { openSpacedesk() }, lp(WRAP_CONTENT, dp(38)))
+        head.addView(cockpitButton("Second monitor", hero = true) { showPage(SCREEN, true) }, lp(WRAP_CONTENT, dp(38)))
         c.addView(head, lp(MATCH_PARENT, WRAP_CONTENT))
         pcStatus = cText(13f, DIM, weight = 500)
         c.addView(pcStatus, lp(MATCH_PARENT, WRAP_CONTENT, t = 6))
@@ -557,6 +579,60 @@ class MainActivity : Activity() {
         val wrap = pagePad(FrameLayout(this))
         wrap.addView(panel, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         return wrap
+    }
+
+    private fun buildScreen(): View {
+        val box = FrameLayout(this)
+        screenView = ScreenView(this).apply {
+            onInput = { t, x, y, dy -> if (!demo) screenInput.send(t, x, y, dy) }
+        }
+        box.addView(screenView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        screenStatus = cText(15f, DIM, weight = 500).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(40), 0, dp(40), 0)
+        }
+        box.addView(screenStatus, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        screenFull = IconButton(this, Glyph.EXPAND).apply {
+            tint = DIM
+            alpha = 0.8f
+            setOnClickListener { setFullScreen(!fullScreen) }
+        }
+        box.addView(screenFull, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP or Gravity.END))
+        box.setPadding(dp(4), dp(4), dp(4), dp(4))
+        return box
+    }
+
+    /** Streams only while the SCREEN tab is showing and the app is open, to save Wi-Fi and battery. */
+    private fun updateScreenStream() {
+        if (demo || !::screenView.isInitialized) return
+        val want = resumed && page == SCREEN
+        if (want && screenStream == null) {
+            val w = maxOf(resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels)
+            screenStream = ScreenStream(prefs, w,
+                onFrame = { bmp -> runOnUiThread { screenView.frame = bmp } },
+                onStatus = { msg ->
+                    runOnUiThread {
+                        screenStatus.text = msg ?: ""
+                        screenStatus.visibility = if (msg == null) View.GONE else View.VISIBLE
+                        if (msg != null) screenView.frame = null
+                    }
+                }).also { it.start() }
+        } else if (!want && screenStream != null) {
+            screenStream?.stop()
+            screenStream = null
+        }
+    }
+
+    private fun setFullScreen(on: Boolean) {
+        fullScreen = on
+        topBar.visibility = if (on) View.GONE else View.VISIBLE
+        tabBar.visibility = if (on) View.GONE else View.VISIBLE
+        screenFull.glyph = if (on) Glyph.COLLAPSE else Glyph.EXPAND
+        screenFull.alpha = if (on) 0.45f else 0.8f
+    }
+
+    override fun onBackPressed() {
+        if (fullScreen) setFullScreen(false) else super.onBackPressed()
     }
 
     // ------------------------------------------------------------------ paging
@@ -586,6 +662,8 @@ class MainActivity : Activity() {
         tabBar.active = n
         pet.active = n == PET
         if (n == PC && !demo) loadPcButtons()
+        if (n != SCREEN && fullScreen) setFullScreen(false)
+        updateScreenStream()
     }
 
     // ------------------------------------------------------------------ PC data
@@ -951,27 +1029,6 @@ class MainActivity : Activity() {
         }
     }
 
-    @Suppress("DEPRECATION")
-    private fun openSpacedesk() {
-        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val match = packageManager.queryIntentActivities(launcher, 0)
-            .firstOrNull { it.activityInfo.packageName.contains("spacedesk", ignoreCase = true) }
-        val launch = match?.let { packageManager.getLaunchIntentForPackage(it.activityInfo.packageName) }
-        if (launch != null) {
-            startActivity(launch)
-            return
-        }
-        pcStatus.text = "Install spacedesk on this phone and your PC to use it as a second monitor."
-        try {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=spacedesk")))
-        } catch (e: Exception) {
-            try {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/search?q=spacedesk")))
-            } catch (ignored: Exception) {
-            }
-        }
-    }
-
     // ------------------------------------------------------------------ demo data (for screenshots)
 
     private fun fillDemo() {
@@ -1003,6 +1060,8 @@ class MainActivity : Activity() {
             "Show desktop", "Task view", "Screenshot", "Lock PC", "Calculator", "YouTube")
             .mapIndexed { i, l -> PcClient.Btn(i.toString(), l) })
         pcStatus.text = "Connected. Edit desk_buddy_buttons.json on the PC to change these."
+        screenView.frame = demoDesktop(1600, 720)
+        screenStatus.visibility = View.GONE
     }
 
     // ------------------------------------------------------------------ misc

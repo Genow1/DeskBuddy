@@ -637,14 +637,214 @@ class Media:
             press_combo(keys[action])
 
 
+# --------------------------------------------------------------------------- second monitor
+
+VIRTUAL_HINTS = ("virtual", "idd", "vdd", "mtt", "parsec", "spacedesk", "usbmmidd", "amyuni")
+
+
+def set_dpi_aware():
+    """Use real pixel coordinates on high-DPI screens (needed for capture and clicks to line up)."""
+    if not IS_WIN:
+        return
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)  # per-monitor aware
+    except Exception:
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
+
+
+def list_monitors():
+    """Monitors attached to the desktop: name, position, size, and whether it looks virtual."""
+    if not IS_WIN:
+        return []
+    from ctypes import wintypes
+
+    class DISPLAY_DEVICEW(ctypes.Structure):
+        _fields_ = [("cb", wintypes.DWORD), ("DeviceName", ctypes.c_wchar * 32),
+                    ("DeviceString", ctypes.c_wchar * 128), ("StateFlags", wintypes.DWORD),
+                    ("DeviceID", ctypes.c_wchar * 128), ("DeviceKey", ctypes.c_wchar * 128)]
+
+    class DEVMODEW(ctypes.Structure):
+        _fields_ = [("dmDeviceName", ctypes.c_wchar * 32), ("dmSpecVersion", wintypes.WORD),
+                    ("dmDriverVersion", wintypes.WORD), ("dmSize", wintypes.WORD),
+                    ("dmDriverExtra", wintypes.WORD), ("dmFields", wintypes.DWORD),
+                    ("dmPositionX", wintypes.LONG), ("dmPositionY", wintypes.LONG),
+                    ("dmDisplayOrientation", wintypes.DWORD), ("dmDisplayFixedOutput", wintypes.DWORD),
+                    ("dmColor", ctypes.c_short), ("dmDuplex", ctypes.c_short),
+                    ("dmYResolution", ctypes.c_short), ("dmTTOption", ctypes.c_short),
+                    ("dmCollate", ctypes.c_short), ("dmFormName", ctypes.c_wchar * 32),
+                    ("dmLogPixels", wintypes.WORD), ("dmBitsPerPel", wintypes.DWORD),
+                    ("dmPelsWidth", wintypes.DWORD), ("dmPelsHeight", wintypes.DWORD),
+                    ("dmDisplayFlags", wintypes.DWORD), ("dmDisplayFrequency", wintypes.DWORD),
+                    ("dmICMMethod", wintypes.DWORD), ("dmICMIntent", wintypes.DWORD),
+                    ("dmMediaType", wintypes.DWORD), ("dmDitherType", wintypes.DWORD),
+                    ("dmReserved1", wintypes.DWORD), ("dmReserved2", wintypes.DWORD),
+                    ("dmPanningWidth", wintypes.DWORD), ("dmPanningHeight", wintypes.DWORD)]
+
+    user32 = ctypes.windll.user32
+    out = []
+    i = 0
+    while True:
+        dd = DISPLAY_DEVICEW()
+        dd.cb = ctypes.sizeof(dd)
+        if not user32.EnumDisplayDevicesW(None, i, ctypes.byref(dd), 0):
+            break
+        i += 1
+        if not dd.StateFlags & 0x1:  # DISPLAY_DEVICE_ATTACHED_TO_DESKTOP
+            continue
+        dm = DEVMODEW()
+        dm.dmSize = ctypes.sizeof(dm)
+        if not user32.EnumDisplaySettingsExW(dd.DeviceName, -1, ctypes.byref(dm), 0):
+            continue
+        mon = DISPLAY_DEVICEW()
+        mon.cb = ctypes.sizeof(mon)
+        mon_name = ""
+        mon_id = ""
+        if user32.EnumDisplayDevicesW(dd.DeviceName, 0, ctypes.byref(mon), 0):
+            mon_name, mon_id = mon.DeviceString, mon.DeviceID
+        text = " ".join([dd.DeviceString, dd.DeviceID, mon_name, mon_id]).lower()
+        out.append({
+            "index": len(out), "device": dd.DeviceName, "name": dd.DeviceString or mon_name or dd.DeviceName,
+            "x": dm.dmPositionX, "y": dm.dmPositionY, "w": dm.dmPelsWidth, "h": dm.dmPelsHeight,
+            "primary": bool(dd.StateFlags & 0x4), "virtual": any(h in text for h in VIRTUAL_HINTS),
+        })
+    return out
+
+
+class Screen:
+    """Streams one monitor to the phone as JPEG frames and turns touches into mouse input."""
+
+    def __init__(self):
+        self.ok = False
+        self.mouse = None
+        self.lock = threading.Lock()
+        try:
+            import mss  # noqa: F401
+            from PIL import Image  # noqa: F401
+            self.ok = IS_WIN or bool(os.environ.get("DESKBUDDY_SCREEN_ANY_OS"))
+        except Exception as e:
+            log(f"Second monitor off ({e}). Install it: python -m pip install -r requirements.txt")
+
+    def info(self):
+        mons = list_monitors()
+        pick = self.pick(mons, None)
+        return {"ok": self.ok, "monitors": mons, "selected": pick["index"] if pick else None,
+                "hasVirtual": any(m["virtual"] for m in mons)}
+
+    @staticmethod
+    def pick(mons, index):
+        if not mons:
+            return None
+        if index is not None and 0 <= index < len(mons):
+            return mons[index]
+        for m in mons:
+            if m["virtual"]:
+                return m
+        for m in mons:
+            if not m["primary"]:
+                return m
+        return mons[0]
+
+    def _cursor(self):
+        if not IS_WIN:
+            return None
+        from ctypes import wintypes
+        pt = wintypes.POINT()
+        if ctypes.windll.user32.GetCursorPos(ctypes.byref(pt)):
+            return pt.x, pt.y
+        return None
+
+    def stream(self, handler, index, width, quality, fps):
+        import io
+        import mss
+        from PIL import Image, ImageDraw
+        mon = self.pick(list_monitors(), index)
+        if mon is None:
+            handler._send(404, {"error": "no monitor"})
+            return
+        handler.send_response(200)
+        handler.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+        handler.send_header("Cache-Control", "no-store")
+        handler.send_header("X-Monitor", f'{mon["index"]};{mon["w"]}x{mon["h"]};{int(mon["virtual"])}')
+        handler.end_headers()
+        log(f'Second monitor: streaming {mon["name"]} ({mon["w"]}x{mon["h"]})')
+        area = {"left": mon["x"], "top": mon["y"], "width": mon["w"], "height": mon["h"]}
+        frame_time = 1.0 / max(1, min(fps, 40))
+        last_crc, last_sent = None, 0.0
+        with mss.mss() as sct:
+            while True:
+                t0 = time.time()
+                shot = sct.grab(area)
+                cur = self._cursor()
+                crc = zlib.crc32(shot.bgra)
+                if cur:
+                    crc ^= (cur[0] * 73856093) ^ (cur[1] * 19349663)
+                if crc != last_crc or t0 - last_sent > 2.0:  # unchanged screen: only a keep-alive every 2 s
+                    img = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
+                    scale = 1.0
+                    if width and width < img.width:
+                        scale = width / img.width
+                        img = img.resize((width, max(1, int(img.height * scale))), Image.BILINEAR)
+                    if cur and area["left"] <= cur[0] < area["left"] + area["width"] \
+                            and area["top"] <= cur[1] < area["top"] + area["height"]:
+                        cx = (cur[0] - area["left"]) * scale
+                        cy = (cur[1] - area["top"]) * scale
+                        k = max(1.0, img.width / 900)
+                        arrow = [(cx, cy), (cx, cy + 17 * k), (cx + 4.5 * k, cy + 13 * k),
+                                 (cx + 8 * k, cy + 20 * k), (cx + 10.5 * k, cy + 19 * k),
+                                 (cx + 7 * k, cy + 12 * k), (cx + 12 * k, cy + 12 * k)]
+                        ImageDraw.Draw(img).polygon(arrow, fill=(255, 255, 255), outline=(0, 0, 0))
+                    buf = io.BytesIO()
+                    img.save(buf, "JPEG", quality=quality)
+                    data = buf.getvalue()
+                    try:
+                        handler.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                                            + str(len(data)).encode() + b"\r\n\r\n" + data + b"\r\n")
+                        handler.wfile.flush()
+                    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                        log("Second monitor: phone disconnected")
+                        return
+                    last_crc, last_sent = crc, t0
+                time.sleep(max(0.0, frame_time - (time.time() - t0)))
+
+    def input(self, index, kind, x, y, dy):
+        from pynput.mouse import Button
+        from pynput.mouse import Controller as MouseController
+        mon = self.pick(list_monitors(), index)
+        if mon is None:
+            return
+        with self.lock:
+            if self.mouse is None:
+                self.mouse = MouseController()
+            m = self.mouse
+            px = int(mon["x"] + max(0.0, min(0.9999, x)) * mon["w"])
+            py = int(mon["y"] + max(0.0, min(0.9999, y)) * mon["h"])
+            m.position = (px, py)
+            if kind == "down":
+                m.press(Button.left)
+            elif kind == "up":
+                m.release(Button.left)
+            elif kind == "click":
+                m.click(Button.left)
+            elif kind == "rclick":
+                m.click(Button.right)
+            elif kind == "scroll":
+                m.scroll(0, int(dy))
+            # "move" just moves the pointer
+
+
 STATS, MIXER, MEDIA = Stats(), Mixer(), Media()
+SCREEN = None  # created in main(), after DPI awareness is set
 
 
 def state_json():
     master, apps = MIXER.snapshot()
     info, _ = MEDIA.snapshot()
     return {"stats": STATS.snapshot(), "media": info, "master": master, "apps": apps,
-            "features": {"stats": psutil is not None, "mixer": MIXER.ok, "media": MEDIA.ok}}
+            "features": {"stats": psutil is not None, "mixer": MIXER.ok, "media": MEDIA.ok,
+                         "screen": bool(SCREEN and SCREEN.ok)}}
 
 
 # --------------------------------------------------------------------------- HTTP server
@@ -684,6 +884,15 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, body=art, ctype="image/jpeg")
             else:
                 self._send(404, {"error": "no art"})
+        elif url.path == "/screen/info":
+            self._send(200, SCREEN.info() if SCREEN else {"ok": False, "monitors": []})
+        elif url.path == "/screen/stream":
+            q = {k: v[0] for k, v in parse_qs(url.query).items()}
+            if not (SCREEN and SCREEN.ok):
+                return self._send(503, {"error": "second monitor not available"})
+            idx = int(q["monitor"]) if q.get("monitor", "").lstrip("-").isdigit() and int(q["monitor"]) >= 0 else None
+            SCREEN.stream(self, idx, int(q.get("w", "1600")), max(30, min(90, int(q.get("q", "70")))),
+                          int(q.get("fps", "25")))
         elif url.path.startswith("/icon/"):
             icon = MIXER.icons.get(unquote(url.path[len("/icon/"):]))
             if icon:
@@ -718,6 +927,12 @@ class Handler(BaseHTTPRequestHandler):
                         press_combo("media_volume_up" if action == "volup" else "media_volume_down")
                 else:
                     return self._send(404, {"error": "unknown action"})
+            elif url.path == "/screen/input":
+                if not (SCREEN and SCREEN.ok):
+                    return self._send(503, {"error": "second monitor not available"})
+                idx = int(q["monitor"]) if q.get("monitor", "").lstrip("-").isdigit() and int(q["monitor"]) >= 0 else None
+                SCREEN.input(idx, q.get("t", "move"), float(q.get("x", 0)), float(q.get("y", 0)),
+                             float(q.get("dy", 0)))
             elif url.path == "/mixer":
                 target = q.get("id", "master")
                 vol = float(q["vol"]) if "vol" in q else None
@@ -855,6 +1070,18 @@ def selftest(port, cfg):
     try:
         with urllib.request.urlopen(req, timeout=5) as r:
             body = r.read().decode()
+        req2 = urllib.request.Request(f"http://127.0.0.1:{port}/screen/info", headers={"X-Pair-Code": cfg["pair_code"]})
+        with urllib.request.urlopen(req2, timeout=5) as r:
+            print("SCREEN INFO", r.read().decode()[:1500], flush=True)
+        if SCREEN and SCREEN.ok:
+            req3 = urllib.request.Request(f"http://127.0.0.1:{port}/screen/stream?w=800",
+                                          headers={"X-Pair-Code": cfg["pair_code"]})
+            try:
+                with urllib.request.urlopen(req3, timeout=10) as r:
+                    head = r.read(200)
+                    print("SCREEN FRAME", head[:80], flush=True)
+            except Exception as e:
+                print("SCREEN FRAME FAILED", e, flush=True)
         print("SELFTEST OK", body[:2000], flush=True)
         (APP_DIR / "selftest.json").write_text(body, encoding="utf-8")
         os._exit(0)
@@ -876,6 +1103,9 @@ def main():
         return
 
     redirect_output()
+    set_dpi_aware()
+    global SCREEN
+    SCREEN = Screen()
     cfg = load_config()
 
     if not args.selftest and already_running():

@@ -302,6 +302,15 @@ class TabBar(ctx: Context, private val tabs: List<String>) : View(ctx) {
         val cw = cell()
         val x0 = left()
         val cy = height / 2f - 2f * d
+        // shrink the labels if they don't fit (e.g. 7 tabs in portrait)
+        txt.textSize = 13f * sd
+        txt.letterSpacing = 0.18f
+        val widest = tabs.maxOf { txt.measureText(it) }
+        if (widest > cw - 10f * d) {
+            txt.letterSpacing = 0.08f
+            val w2 = tabs.maxOf { txt.measureText(it) }
+            if (w2 > cw - 6f * d) txt.textSize = txt.textSize * (cw - 6f * d) / w2
+        }
         for ((i, t) in tabs.withIndex()) {
             val cx = x0 + cw * i + cw / 2f
             txt.color = if (i == active) TEXT else DIM
@@ -329,7 +338,7 @@ class TabBar(ctx: Context, private val tabs: List<String>) : View(ctx) {
     }
 }
 
-enum class Glyph { MINUS, PLUS, PREV, NEXT, PLAY, PAUSE, SPEAKER, MUTED }
+enum class Glyph { MINUS, PLUS, PREV, NEXT, PLAY, PAUSE, SPEAKER, MUTED, EXPAND, COLLAPSE }
 
 /** Vector icon button. The hero version (play/pause) has a blue border, fill and glow. */
 class IconButton(ctx: Context, glyph: Glyph, private val hero: Boolean = false) : View(ctx) {
@@ -422,6 +431,21 @@ class IconButton(ctx: Context, glyph: Glyph, private val hero: Boolean = false) 
                 c.drawPath(path, fill)
                 val bx = cx + dir * s * 0.55f
                 c.drawRect(min(bx, bx + dir * s * 0.2f), cy - s * 0.65f, max(bx, bx + dir * s * 0.2f), cy + s * 0.65f, fill)
+            }
+            Glyph.EXPAND, Glyph.COLLAPSE -> {
+                stroke.strokeWidth = 1.8f * d
+                val a = s * 0.85f
+                val l = s * 0.45f
+                val out = glyph == Glyph.EXPAND
+                for (sx in listOf(-1f, 1f)) for (sy in listOf(-1f, 1f)) {
+                    val cxo = cx + sx * a
+                    val cyo = cy + sy * a
+                    val dir = if (out) -1f else 1f // corner brackets point out (expand) or in (collapse)
+                    val px = if (out) cxo else cx + sx * (a - l)
+                    val py = if (out) cyo else cy + sy * (a - l)
+                    c.drawLine(px, py, px + dir * sx * l, py, stroke)
+                    c.drawLine(px, py, px, py + dir * sy * l, stroke)
+                }
             }
             Glyph.SPEAKER, Glyph.MUTED -> {
                 path.moveTo(cx - s * 0.9f, cy - s * 0.3f)
