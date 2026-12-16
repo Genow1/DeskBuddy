@@ -118,7 +118,7 @@ jobs:
       - name: Render every screen (Robolectric, no emulator needed)
         run: |
           chmod +x gradlew
-          ./gradlew testDebugUnitTest --tests "com.deskbuddy.app.ScreenshotTest" > full-log.txt 2>&1 || true
+          for attempt in 1 2 3; do ./gradlew testDebugUnitTest --tests "com.deskbuddy.app.ScreenshotTest" > full-log.txt 2>&1 && break; echo "render attempt $attempt failed, retrying"; sleep 45; done
           grep -A25 "What went wrong" full-log.txt > render-log.txt || true
           grep -E "^e: |FAILED|Exception|Caused by" full-log.txt | head -60 >> render-log.txt || true
           find app/build -name "*.xml" -path "*test-results*" -exec cat {} + > test-xml.txt 2>/dev/null || true
