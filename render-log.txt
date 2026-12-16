@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.deskbuddy.app.ScreenshotTest" tests="2" skipped="0" failures="0" errors="0" timestamp="2026-12-16T04:03:57" hostname="runnervm5g69j" time="11.963">
+  <properties/>
+  <testcase name="portrait" classname="com.deskbuddy.app.ScreenshotTest" time="10.298"/>
+  <testcase name="landscape" classname="com.deskbuddy.app.ScreenshotTest" time="1.665"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>
+Starting a Gradle Daemon (subsequent builds will be faster)
+> Task :app:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:generateDebugResValues
+> Task :app:checkDebugAarMetadata
+> Task :app:mapDebugSourceSetPaths
+> Task :app:generateDebugResources
+> Task :app:packageDebugResources
+> Task :app:mergeDebugResources
+> Task :app:createDebugCompatibleScreenManifests
+> Task :app:extractDeepLinksDebug
+> Task :app:parseDebugLocalResources
+> Task :app:processDebugMainManifest
+> Task :app:processDebugManifest
+> Task :app:preDebugUnitTestBuild UP-TO-DATE
+> Task :app:javaPreCompileDebug
+> Task :app:processDebugManifestForPackage
+> Task :app:javaPreCompileDebugUnitTest
+> Task :app:mergeDebugShaders
+> Task :app:compileDebugShaders NO-SOURCE
+> Task :app:generateDebugAssets UP-TO-DATE
+> Task :app:mergeDebugAssets
+> Task :app:processDebugResources
+> Task :app:packageDebugUnitTestForUnitTest
+> Task :app:generateDebugUnitTestConfig
+
+> Task :app:compileDebugKotlin
+w: file:///home/runner/work/DeskBuddy/DeskBuddy/app/src/main/java/com/deskbuddy/app/Cockpit.kt:152:55 'field scaledDensity: Float' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/DeskBuddy/DeskBuddy/app/src/main/java/com/deskbuddy/app/Cockpit.kt:183:51 'field scaledDensity: Float' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/DeskBuddy/DeskBuddy/app/src/main/java/com/deskbuddy/app/Cockpit.kt:284:51 'field scaledDensity: Float' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/DeskBuddy/DeskBuddy/app/src/main/java/com/deskbuddy/app/Gauges.kt:62:51 'field scaledDensity: Float' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/DeskBuddy/DeskBuddy/app/src/main/java/com/deskbuddy/app/Gauges.kt:217:51 'field scaledDensity: Float' is deprecated. Deprecated in Java.
+
+> Task :app:compileDebugJavaWithJavac NO-SOURCE
+> Task :app:bundleDebugClassesToRuntimeJar
+> Task :app:bundleDebugClassesToCompileJar
+> Task :app:processDebugJavaRes
+> Task :app:compileDebugUnitTestKotlin
+> Task :app:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :app:processDebugUnitTestJavaRes
+> Task :app:testDebugUnitTest
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run-1797393818476.json
+
+BUILD SUCCESSFUL in 34s
+26 actionable tasks: 26 executed
