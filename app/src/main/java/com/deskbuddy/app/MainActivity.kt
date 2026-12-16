@@ -159,9 +159,12 @@ class MainActivity : Activity() {
         col.addView(container, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         col.addView(tabBar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         root.addView(col, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        // Use the whole screen. The camera notch is small, so only keep clear of it when it's at the top
+        // or bottom (portrait), where it would cover the top bar or tabs; in landscape it sits beside a
+        // panel edge and the layout runs edge to edge.
         root.setOnApplyWindowInsetsListener { v, insets ->
             val c = insets.displayCutout
-            v.setPadding(c?.safeInsetLeft ?: 0, c?.safeInsetTop ?: 0, c?.safeInsetRight ?: 0, c?.safeInsetBottom ?: 0)
+            v.setPadding(0, c?.safeInsetTop ?: 0, 0, c?.safeInsetBottom ?: 0)
             insets
         }
         setContentView(root)
